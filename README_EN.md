@@ -260,7 +260,7 @@ systemctl restart systemd-journald
 
 ## Architecture & Development
 
-This project uses a **modular source, single-file distribution** layout: source logic is split across 18 layered modules under `src/[0-9][0-9]_*.sh` and deterministically assembled into the root `s.sh` via `./scripts/build.sh`, preserving 100% compatibility with one-line installation and the built-in self-updater. See [ARCHITECTURE.md](ARCHITECTURE.md) for the full module map and design pipeline.
+This project uses a **modular source, single-file distribution** layout: source logic is split across 18 layered modules under `src/[0-9][0-9]_*.sh` and deterministically assembled into the root `s.sh` via `./scripts/build.sh`, preserving 100% compatibility with one-line installation and the built-in self-updater. See [ARCHITECTURE.md](ARCHITECTURE.md) for the module map and [BOUNDARIES.md](BOUNDARIES.md) for non-negotiable network and syntax invariants.
 
 ```bash
 make build   # Assemble src/*.sh into s.sh

@@ -261,7 +261,7 @@ systemctl restart systemd-journald
 
 ## 开发与项目结构
 
-本项目采用**模块化源码开发、单文件构建分发**的工程结构：源码按职责拆分至 `src/[0-9][0-9]_*.sh`（共 18 个分层模块），通过 `./scripts/build.sh` 确定性打包生成根目录 `s.sh`，完整兼容一键安装与内置自更新机制。详细分层说明请参阅 [ARCHITECTURE.md](ARCHITECTURE.md)。
+本项目采用**模块化源码开发、单文件构建分发**的工程结构：源码按职责拆分至 `src/[0-9][0-9]_*.sh`（共 18 个分层模块），通过 `./scripts/build.sh` 确定性打包生成根目录 `s.sh`，完整兼容一键安装与内置自更新机制。详细分层说明请参阅 [ARCHITECTURE.md](ARCHITECTURE.md)，核心网络链路与架构红线请参阅 [BOUNDARIES.md](BOUNDARIES.md)。
 
 ```bash
 make build   # 从 src/*.sh 重新打包生成 s.sh
