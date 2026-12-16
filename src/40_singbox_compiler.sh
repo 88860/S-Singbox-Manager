@@ -34,8 +34,7 @@ config_build_inbounds(){
 
 config_build_exit(){
   local selected=$1 dns_direct_tag=$2 phys_stack=${3:-both} phys_strategy
-  local outbounds peer_host='' final='direct' use_tun=0 exit_if=''
-  outbounds=$(jq -cn --argjson mark "$WG_FWMARK_BYPASS_DEC" '[{type:"direct",tag:"direct",routing_mark:$mark,udp_fragment:true}]')
+  local outbounds='' peer_host='' final='direct' use_tun=0 exit_if=''
   case "$phys_stack" in
     v4) phys_strategy="ipv4_only" ;;
     v6) phys_strategy="ipv6_only" ;;
@@ -43,26 +42,27 @@ config_build_exit(){
   esac
 
   if [ "$selected" = "wireguard" ] && wg_cli_enabled; then
-    outbounds=$(jq -cn --argjson base "$outbounds" --arg iface "$WG_CLI_IF" --argjson tmark "$WG_FWMARK_TUN_DNS_DEC" '$base + [{type:"direct",tag:"wireguard",bind_interface:$iface,routing_mark:$tmark,udp_fragment:true}]') || return 1
+    outbounds=$(jq -cn --argjson mark "$WG_FWMARK_BYPASS_DEC" --arg iface "$WG_CLI_IF" --argjson tmark "$WG_FWMARK_TUN_DNS_DEC" '[{type:"direct",tag:"direct",routing_mark:$mark,udp_fragment:true},{type:"direct",tag:"wireguard",bind_interface:$iface,routing_mark:$tmark,udp_fragment:true}]') || return 1
     peer_host=$(wg_config_peer_host)
     final="wireguard"; use_tun=0; exit_if="$WG_CLI_IF"
   elif [ "$selected" = "warp" ]; then
     local warp_params=""
     warp_params=$(warp_resolve_params) || { tell_warn "WARP 配置不完整" >&2; return 1; }
-    outbounds=$(jq -cn --argjson base "$outbounds" --arg iface "$WARP_IF" --argjson tmark "$WG_FWMARK_TUN_DNS_DEC" '$base + [{type:"direct",tag:"warp",bind_interface:$iface,routing_mark:$tmark,udp_fragment:true}]') || return 1
+    outbounds=$(jq -cn --argjson mark "$WG_FWMARK_BYPASS_DEC" --arg iface "$WARP_IF" --argjson tmark "$WG_FWMARK_TUN_DNS_DEC" '[{type:"direct",tag:"direct",routing_mark:$mark,udp_fragment:true},{type:"direct",tag:"warp",bind_interface:$iface,routing_mark:$tmark,udp_fragment:true}]') || return 1
     peer_host=$(jq -r '.endpoint_host' <<<"$warp_params")
     final="warp"; use_tun=0; exit_if="$WARP_IF"
   elif [ "$selected" != direct ] && [ "$selected" != wireguard ] && [ "$selected" != warp ]; then
     if [ -f "$PEER_DIR/$selected.json" ]; then
-      outbounds=$(jq -n --argjson base "$outbounds" --slurpfile peer "$PEER_DIR/$selected.json" \
+      outbounds=$(jq -cn --slurpfile peer "$PEER_DIR/$selected.json" \
         --arg resolver "$dns_direct_tag" --arg pstrat "$phys_strategy" \
-        '$base + [($peer[0].outbound + {domain_resolver:{server:$resolver,strategy:$pstrat}})]') || return 1
+        '[{type:"direct",tag:"direct",udp_fragment:true}, ($peer[0].outbound + {domain_resolver:{server:$resolver,strategy:$pstrat}})]') || return 1
       final=$selected; use_tun=1
       peer_host=$(client_peer_server "$PEER_DIR/$selected.json")
     else
       tell_warn "出口节点 $selected 文件不存在, 回退直连" >&2
     fi
   fi
+  [ -n "$outbounds" ] || outbounds=$(jq -cn --argjson mark "$WG_FWMARK_BYPASS_DEC" '[{type:"direct",tag:"direct",routing_mark:$mark,udp_fragment:true}]') || return 1
 
   jq -n --argjson outbounds "$outbounds" \
     --arg host "$peer_host" --arg final "$final" --argjson tun "$use_tun" --arg eif "$exit_if" \
@@ -160,10 +160,10 @@ config_build_rules(){
 }
 
 config_build_dns(){
-  local dns_strategy=$1 final=$2 warp_mode=${3:-} phys_stack=${4:-both} peer_host=${5:-} v6_kernel=${6:-1} exit_if=${7:-}
+  local dns_strategy=$1 final=$2 warp_mode=${3:-} phys_stack=${4:-both} peer_host=${5:-} v6_kernel=${6:-1} exit_if=${7:-} use_tun=${8:-0}
   jq -n --arg strategy "$dns_strategy" --arg detour "$final" --arg warp_mode "$warp_mode" \
         --arg phys "$phys_stack" --arg peer "$peer_host" --argjson v6 "$v6_kernel" \
-        --arg eif "$exit_if" --argjson mark "$WG_FWMARK_BYPASS_DEC" --argjson tmark "$WG_FWMARK_TUN_DNS_DEC" \
+        --arg eif "$exit_if" --argjson tun "$use_tun" --argjson mark "$WG_FWMARK_BYPASS_DEC" --argjson tmark "$WG_FWMARK_TUN_DNS_DEC" \
         --arg cf_host "$DNS_CF_HOST" --argjson cf_v4 "$DNS_CF_V4" --argjson cf_v6 "$DNS_CF_V6" \
         --arg gg_host "$DNS_GG_HOST" --argjson gg_v4 "$DNS_GG_V4" --argjson gg_v6 "$DNS_GG_V6" '
     def doh($tag; $srv; $sni; $extra):
@@ -185,12 +185,13 @@ config_build_dns(){
     (if $phys=="v4" then $gg_v4 elif $phys=="v6" then $gg_v6 else ($gg_v4 + $gg_v6) end) as $gg_ips |
     (if $phys=="v4" then "ipv4_only" elif $phys=="v6" then "ipv6_only" else "prefer_ipv4" end) as $pstrat |
     {type:"hosts",tag:"dns-bootstrap",path:[],predefined:{($cf_host):$cf_ips,($gg_host):$gg_ips}} as $bootstrap |
-    ({routing_mark:$mark,domain_resolver:{server:"dns-bootstrap",strategy:$pstrat}}) as $d_extra |
-    ([doh("dns-direct";"cloudflare-dns.com";"cloudflare-dns.com";$d_extra),
-      doh("dns-direct-google";"dns.google";"dns.google";$d_extra)]
+    (if $tun == 1 then {} else {routing_mark:$mark} end) as $d_mark |
+    ($d_mark + {domain_resolver:{server:"dns-bootstrap",strategy:$pstrat}}) as $d_extra |
+    ([doh("dns-direct";$cf_host;$cf_host;$d_extra),
+      doh("dns-direct-google";$gg_host;$gg_host;$d_extra)]
      + if $phys=="both" then
-         [doh("dns-direct-cf6";"2606:4700:4700::1111";"cloudflare-dns.com";{routing_mark:$mark}),
-          doh("dns-direct-gg6";"2001:4860:4860::8888";"dns.google";{routing_mark:$mark})]
+         [doh("dns-direct-cf6";$cf_v6[0];$cf_host;$d_mark),
+          doh("dns-direct-gg6";$gg_v6[0];$gg_host;$d_mark)]
        else [] end) as $direct_servers |
     to_targets($direct_servers; "^dns-direct-?"; "d-") as $direct_targets |
     (if $detour!="direct" and $peer!="" and (($peer|test("^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$"))|not) and ((($peer|test("^[0-9a-fA-F:]+$")) and ($peer|contains(":")))|not)
@@ -200,29 +201,29 @@ config_build_dns(){
     if $detour=="direct" then
       {timeout:"3s",optimistic:true,servers:([$bootstrap]+$direct_servers),rules:make_race_rules($direct_targets),final:"dns-direct",strategy:$strategy}
     else
-      ({bind_interface:$eif}) as $if_extra |
+      ({bind_interface:$eif,routing_mark:$tmark}) as $if_extra |
       (if $detour=="wireguard" and $v6==0 then
-         [wg_udp("dns-remote";"1.1.1.1";$eif),
-          wg_udp("dns-remote-google";"8.8.8.8";$eif)]
+         [wg_udp("dns-remote";$cf_v4[0];$eif),
+          wg_udp("dns-remote-google";$gg_v4[0];$eif)]
        elif $detour=="wireguard" then
-         [wg_udp("dns-remote";"1.1.1.1";$eif),
-          wg_udp("dns-remote-google";"8.8.8.8";$eif),
-          wg_udp("dns-remote-cf6";"2606:4700:4700::1111";$eif),
-          wg_udp("dns-remote-gg6";"2001:4860:4860::8888";$eif)]
+         [wg_udp("dns-remote";$cf_v4[0];$eif),
+          wg_udp("dns-remote-google";$gg_v4[0];$eif),
+          wg_udp("dns-remote-cf6";$cf_v6[0];$eif),
+          wg_udp("dns-remote-gg6";$gg_v6[0];$eif)]
        elif $detour=="warp" and $warp_mode=="ipv6" then
-         [doh("dns-remote";"2606:4700:4700::1111";"cloudflare-dns.com";$if_extra),
-          doh("dns-remote-google";"2001:4860:4860::8888";"dns.google";$if_extra)]
+         [doh("dns-remote";$cf_v6[0];$cf_host;$if_extra),
+          doh("dns-remote-google";$gg_v6[0];$gg_host;$if_extra)]
        elif ($detour=="warp" and $warp_mode=="ipv4") or ($detour=="warp" and $v6==0) then
-         [doh("dns-remote";"1.1.1.1";"cloudflare-dns.com";$if_extra),
-          doh("dns-remote-google";"8.8.8.8";"dns.google";$if_extra)]
+         [doh("dns-remote";$cf_v4[0];$cf_host;$if_extra),
+          doh("dns-remote-google";$gg_v4[0];$gg_host;$if_extra)]
        elif $detour=="warp" then
-         [doh("dns-remote";"1.1.1.1";"cloudflare-dns.com";$if_extra),
-          doh("dns-remote-google";"8.8.8.8";"dns.google";$if_extra),
-          doh("dns-remote-cf6";"2606:4700:4700::1111";"cloudflare-dns.com";$if_extra),
-          doh("dns-remote-gg6";"2001:4860:4860::8888";"dns.google";$if_extra)]
+         [doh("dns-remote";$cf_v4[0];$cf_host;$if_extra),
+          doh("dns-remote-google";$gg_v4[0];$gg_host;$if_extra),
+          doh("dns-remote-cf6";$cf_v6[0];$cf_host;$if_extra),
+          doh("dns-remote-gg6";$gg_v6[0];$gg_host;$if_extra)]
        else
-         [doh("dns-remote";"cloudflare-dns.com";"cloudflare-dns.com";{detour:$detour}),
-          doh("dns-remote-google";"dns.google";"dns.google";{detour:$detour})]
+         [doh("dns-remote";$cf_host;$cf_host;{detour:$detour}),
+          doh("dns-remote-google";$gg_host;$gg_host;{detour:$detour})]
        end) as $remote_servers |
       {timeout:"3s",optimistic:true,servers:([$bootstrap]+$direct_servers+$remote_servers),
        rules:($peer_rules+make_race_rules(to_targets($remote_servers;"^dns-remote-?";"r-"))),
@@ -285,7 +286,7 @@ build_config(){
 
   rules=$(config_build_rules "$peer_host" "$( [ "$final" = warp ] && warp_mode_get || printf dual )" "$use_tun" "$final" "$has_dns_in") || return 1
   if [ "$use_tun" = 1 ]; then auto_detect="true"; else auto_detect="false"; fi
-  dns_block=$(config_build_dns "$dns_strategy" "$final" "${warp_mode:-}" "$PHYS_STACK" "$peer_host" "$PHYS_V6_KERNEL" "$exit_if") || return 1
+  dns_block=$(config_build_dns "$dns_strategy" "$final" "${warp_mode:-}" "$PHYS_STACK" "$peer_host" "$PHYS_V6_KERNEL" "$exit_if" "$use_tun") || return 1
 
   jq -n --argjson inbounds "$inbounds" --argjson outbounds "$outbounds" \
         --argjson rules "$rules" \

@@ -34,10 +34,18 @@ fi
 echo "[3/6] Verifying build synchronization..."
 bash "$ROOT_DIR/scripts/build.sh" --check
 
-echo "[4/6] Verifying distribution & self-update contract..."
+echo "[4/6] Verifying distribution contract..."
 [ -x "$OUT_FILE" ] || { echo "Error: s.sh is not executable" >&2; exit 1; }
 EXPECTED_VER=$(sed -n 's/^SCRIPT_VERSION="\([^"]*\)"/\1/p' "$OUT_FILE" | head -n 1)
 [ -n "$EXPECTED_VER" ] || { echo "Error: missing SCRIPT_VERSION at column 0" >&2; exit 1; }
+grep -Fq "repos/88860/S-Singbox-Manager/releases/latest" "$OUT_FILE" || {
+  echo "Error: manual script update must track GitHub releases/latest" >&2
+  exit 1
+}
+if tail -n +2 "$OUT_FILE" | grep -qE "^[[:space:]]*#"; then
+  echo "Error: built s.sh must not contain comment lines" >&2
+  exit 1
+fi
 
 echo "[5/6] Checking CLI --version output..."
 VER_OUT=$(bash "$OUT_FILE" --version)
@@ -81,12 +89,29 @@ bash -c '
   enc=$(uri_encode "hello world/test")
   [ "$(uri_decode "$enc")" = "hello world/test" ]
   validate_range "10000-20000"
+  ! validate_port 1053 tu >/dev/null 2>&1
+  ! validate_range "1000-2000" >/dev/null 2>&1
+  wg_valid_address "10.66.66.1/24"
+  wg_valid_address "fd66::1/64"
+  wg_valid_address "2606:4700:110::2/128"
+  ! wg_valid_address "fd66:::1/64"
+  ! wg_valid_address "1:2:3:4:5:6:7:8:9/64"
 
-  # 3. server_node_meta single-jq helper
+  # 3. server_node_meta single-jq helper (non-whitespace delimiter, empty fields preserved)
   sample_node="$NODE_DIR/test-node.json"
   printf "{\"name\":\"demo\",\"kind\":\"vless-reality\",\"tls_mode\":\"reality\"}\n" > "$sample_node"
-  IFS=$'\''\t'\'' read -r n_name n_kind n_tls < <(server_node_meta "$sample_node")
-  [ "$n_name" = "demo" ] && [ "$n_kind" = "vless-reality" ] && [ "$n_tls" = "reality" ]
+  meta_out=$(server_node_meta "$sample_node")
+  IFS=$'\''\x1f'\'' read -r n_name n_kind n_tls <<<"$meta_out"
+  [ "$n_name" = "demo" ]
+  [ "$n_kind" = "vless-reality" ]
+  [ "$n_tls" = "reality" ]
+  empty_mid="$NODE_DIR/test-empty.json"
+  printf "{\"name\":\"ss-demo\",\"kind\":\"\",\"tls_mode\":\"acme\"}\n" > "$empty_mid"
+  meta_out=$(server_node_meta "$empty_mid")
+  IFS=$'\''\x1f'\'' read -r n_name n_kind n_tls <<<"$meta_out"
+  [ "$n_name" = "ss-demo" ]
+  [ "$n_kind" = "" ]
+  [ "$n_tls" = "acme" ]
 
   # 4. config_build_dns across all exit modes & stacks
   for mode_spec in \
@@ -104,7 +129,32 @@ bash -c '
     jq -e ".servers | length >= 3" <<<"$dns_json" >/dev/null
     jq -e ".servers[] | select(.tag == \"dns-direct\")" <<<"$dns_json" >/dev/null
     jq -e ".servers[] | select(.tag == \"dns-bootstrap\")" <<<"$dns_json" >/dev/null
+    # Ensure strict sing-box 1.12+ DNS schema (no legacy address / address_resolver)
+    ! jq -e ".servers[] | select(has(\"address\") or has(\"address_resolver\"))" <<<"$dns_json" >/dev/null
+    if [ "$final" = "warp" ] || [ "$final" = "wireguard" ]; then
+      jq -e ".servers[] | select(.tag == \"dns-remote\") | .routing_mark == 1024" <<<"$dns_json" >/dev/null
+    fi
   done
+
+  # 4b. config_build_rules: WARP composite dual-stack parity & TUN ICMP/SSH bypass
+  rules_w4=$(config_build_rules "" "ipv4" 0 "warp" 1)
+  jq -e "any(.[]; .action == \"hijack-dns\")" <<<"$rules_w4" >/dev/null
+  jq -e "any(.[]; (.ip_cidr // []) == [\"0.0.0.0/0\"] and .outbound == \"warp\")" <<<"$rules_w4" >/dev/null
+  jq -e "any(.[]; (.ip_cidr // []) == [\"::/0\"] and .outbound == \"direct\")" <<<"$rules_w4" >/dev/null
+  rules_w6=$(config_build_rules "" "ipv6" 0 "warp" 1)
+  jq -e "any(.[]; (.ip_cidr // []) == [\"::/0\"] and .outbound == \"warp\")" <<<"$rules_w6" >/dev/null
+  jq -e "any(.[]; (.ip_cidr // []) == [\"0.0.0.0/0\"] and .outbound == \"direct\")" <<<"$rules_w6" >/dev/null
+  rules_tun=$(config_build_rules "proxy.example.com" "dual" 1 "peer-1" 0)
+  jq -e "any(.[]; .network == \"icmp\" and .action == \"bypass\" and .outbound == \"direct\")" <<<"$rules_tun" >/dev/null
+  jq -e "any(.[]; (((.process_name // []) | index(\"sshd\")) != null) and .action == \"bypass\" and .outbound == \"direct\")" <<<"$rules_tun" >/dev/null
+  jq -e "any(.[]; .protocol == \"ssh\" and .action == \"route\" and .outbound == \"direct\")" <<<"$rules_tun" >/dev/null
+  ! jq -e "any(.[]; .outbound == \"dns-out\" or .outbound == \"block\")" <<<"$rules_tun" >/dev/null
+
+  # 4c. TUN auto_redirect must not conflict with routing_mark on dns-direct
+  dns_tun=$(config_build_dns "prefer_ipv4" "peer-1" "" "both" "proxy.example.com" 1 "" 1)
+  ! jq -e ".servers[] | select(.tag == \"dns-direct\") | has(\"routing_mark\")" <<<"$dns_tun" >/dev/null
+  dns_warp=$(config_build_dns "prefer_ipv4" "warp" "dual" "both" "" 1 "warp" 0)
+  jq -e ".servers[] | select(.tag == \"dns-direct\") | .routing_mark == 512" <<<"$dns_warp" >/dev/null
 
   # 5. URI parsing (parse_uri -> uri_to_outbound)
   ctx_vless=$(parse_uri "vless://11111111-1111-1111-1111-111111111111@1.2.3.4:443?encryption=none&security=tls&sni=example.com&type=tcp#demo")

@@ -156,7 +156,7 @@ create_hysteria2(){
   setup_certificate || return
   port=$(prompt_port u "")
   password=$(prompt "连接密码 (留空自动生成)" "$(random_password)")
-  prompt_hy2_cc "创建 Hysteria2" 2 0 0 bbr_profile up_mbps down_mbps
+  prompt_hy2_cc "创建 Hysteria2" 3 0 0 bbr_profile up_mbps down_mbps
   obfs_type=""; obfs_password=""; min_pkt=""; max_pkt=""
   if prompt_yes "是否配置协议混淆"; then
     menu_item 1 "Salamander"; menu_item 2 "Gecko"

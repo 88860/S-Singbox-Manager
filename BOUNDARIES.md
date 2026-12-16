@@ -68,7 +68,7 @@ A client connected to the server (via any sing-box inbound protocol or `wg-serve
   - Route rule actions only (`action: "route" | "hijack-dns" | "resolve" | "sniff" | "bypass"`) — never legacy `dns-out` / `block` outbounds or inbound `sniff: true`.
   - `route.default_domain_resolver`, outbound `domain_resolver`, and top-level `certificate_providers` — never legacy `domain_strategy` or inline ACME blocks.
 
-## 6. Distribution, Build & Self-Update Contract
+## 6. Distribution & Build Contract
 
-- Root `s.sh` is deterministically generated from `src/[0-9][0-9]_*.sh` via `./scripts/build.sh` (`make all`), keeping `^SCRIPT_VERSION="..."` at column 0 for `run_update()` Git blob SHA-1 and version verification.
+- Root `s.sh` is deterministically generated from `src/[0-9][0-9]_*.sh` via `./scripts/build.sh` (`make all`), keeping `^SCRIPT_VERSION="..."` at column 0 for deterministic build and CLI version verification.
 - All configuration changes must flow through `build_config()` → `apply_config()` (`flock` + `sing-box check` + `_apply_rollback`) and systemd drop-in hooks (`--wg-pre`, `--sync`, `--clear-hopping`).

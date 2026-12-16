@@ -3,7 +3,7 @@
 `S-Singbox-Manager` uses a **modular source, single-file distribution** architecture:
 
 - **Development**: Logic is separated by architectural layer into 18 cohesive Bash modules under `src/[0-9][0-9]_*.sh`, following a uniform `<NN>_<domain>[_<layer>].sh` naming convention and standardized module header blocks.
-- **Distribution**: `./scripts/build.sh` deterministically assembles `src/*.sh` into the root `s.sh`, keeping `curl ... | bash` one-line installation and the in-script self-updater (`run_update`, which checks GitHub blob SHA and parses `^SCRIPT_VERSION="..."`) 100% compatible.
+- **Distribution**: `./scripts/build.sh` deterministically assembles `src/*.sh` into the root `s.sh`, keeping `curl ... | bash` one-line installation and single-file deployment 100% compatible.
 
 ## Module Map (18 Modules)
 
@@ -26,7 +26,7 @@
 | `src/85_warp.sh` | WARP Domain | Cloudflare WARP API client, account registration/rollback, transport/tunnel selection, connectivity trace, and menu. |
 | `src/90_diag_unlock.sh` | Diagnostics | Streaming, AI, and CDN unlock probe engine and `menu_unlock`. |
 | `src/91_diag_purity.sh` | Diagnostics | IP purity and risk inspection engine and `menu_purity`. |
-| `src/99_main.sh` | Entrypoint | Git blob SHA calculation, GitHub API curl wrapper, `run_update`, `run_uninstall`, status dashboard, `bootstrap`, and CLI flag dispatch. |
+| `src/99_main.sh` | Entrypoint | Git blob SHA calculation, GitHub API curl wrapper, manual core/script updater (`run_update`, tracking GitHub Releases with confirmation), `run_uninstall`, status dashboard, `bootstrap`, and CLI flag dispatch. |
 
 ## Core Execution Pipeline
 

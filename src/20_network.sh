@@ -287,6 +287,7 @@ validate_port(){
   local port=$1 proto=$2 allow=${3:-}
   is_pos_int "$port" && [ "$port" -le 65535 ] || { tell_warn "端口格式无效" >&2; return 1; }
   [ "$port" = 80 ] && { tell_warn "端口 80 已保留给证书签发" >&2; return 1; }
+  [ "$port" = "$WG_DNS_PORT" ] && { tell_warn "端口 $WG_DNS_PORT 已保留给内部 DNS" >&2; return 1; }
   [ "$port" = 443 ] && [ "$proto" != "u" ] && [ "$(state_get challenge)" = "alpn" ] && { tell_warn "端口 443 已保留给 ALPN 证书签发" >&2; return 1; }
   [ "$port" = "$allow" ] && return 0
   grep -qx "$port" <<<"$(protected_ports)" && { tell_warn "已被节点或 SSH 占用" >&2; return 1; }
@@ -414,11 +415,11 @@ ssh_ports(){
     [ -n "$SSH_CONNECTION" ] && awk '{print $4}' <<<"$SSH_CONNECTION"
     ss -Hlntp 2>/dev/null | awk '/users:\(\("(sshd|sshd-session|dropbear)"/{print $4}' | sed 's/.*://'
     systemctl show -p Listen --value ssh.socket sshd.socket 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i ~ /:[0-9]+$/ || $i ~ /^[0-9]+$/){sub(/.*:/,"",$i); print $i}}'
-    [ -f /etc/ssh/sshd_config ] && sed -n 's/^[[:space:]]*[Pp]ort[[:space:]]\+\([0-9]\+\).*/\1/p' /etc/ssh/sshd_config
+    [ -f /etc/ssh/sshd_config ] && sed -n 's/^[[:space:]]*[Pp]ort[[:space:]=]\+\([0-9]\+\).*/\1/p' /etc/ssh/sshd_config
     if [ -d /etc/ssh/sshd_config.d ]; then
       for _ssh_conf in /etc/ssh/sshd_config.d/*.conf; do
         [ -f "$_ssh_conf" ] || continue
-        sed -n 's/^[[:space:]]*[Pp]ort[[:space:]]\+\([0-9]\+\).*/\1/p' "$_ssh_conf"
+        sed -n 's/^[[:space:]]*[Pp]ort[[:space:]=]\+\([0-9]\+\).*/\1/p' "$_ssh_conf"
       done
     fi
     command -v sshd >/dev/null 2>&1 && sshd -T 2>/dev/null | awk '/^port /{print $2}'
@@ -434,7 +435,7 @@ node_ports(){
 }
 
 protected_ports(){
-  { ssh_ports; node_ports; wg_config_listen_port; } | grep -E '^[1-9][0-9]*$' | sort -un
+  { ssh_ports; node_ports; wg_config_listen_port; printf '%s\n' "$WG_DNS_PORT"; } | grep -E '^[1-9][0-9]*$' | sort -un
 }
 
 listening_ports(){ ss -Hln"$1" 2>/dev/null | awk '{print $4}' | sed 's/.*://' | grep -E '^[0-9]+$' | sort -u; }
@@ -447,6 +448,7 @@ singbox_listening_ports(){
 hopping_node(){
   local file value
   for file in "$NODE_DIR"/*.json; do
+    [ -e "$file" ] || continue
     value=$(jq -r '.hopping//""' "$file" 2>/dev/null) || return 2
     [ -n "$value" ] && { printf '%s' "$file"; return 0; }
   done

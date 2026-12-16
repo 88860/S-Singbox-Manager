@@ -1,7 +1,7 @@
 # ------------------------------------------------------------------------------
 # Module : 99_main.sh
 # Layer  : Entrypoint
-# Purpose: Self-update, uninstall, status dashboard, bootstrap, and CLI flag dispatch
+# Purpose: Manual core/script update, uninstall, status dashboard, bootstrap, and CLI flag dispatch
 # ------------------------------------------------------------------------------
 
 script_git_blob_sha(){
@@ -24,7 +24,7 @@ gh_curl_fetch(){
 }
 
 run_update(){
-  local current latest script_url script_tmp meta_tmp script_sha script_ref blob_sha self_sha
+  local current latest script_url script_tmp meta_tmp script_sha rel_tag asset_url blob_sha self_sha
   RELEASE_JSON_CACHE=""
   reload_net_cache
   release_json_load || true
@@ -48,34 +48,44 @@ run_update(){
   printf "\n"
   tell "正在检测 s 脚本更新..."
   tell "当前脚本版本: ${GREEN}v${SCRIPT_VERSION}${PLAIN}"
-  [ -f "$SELF" ] && [ -w "$(dirname "$SELF")" ] || { tell_warn "当前脚本路径不可写, 无法自更新"; wait_key; return; }
-  local ref_api="https://api.github.com/repos/88860/S-Singbox-Manager/git/ref/heads/main"
+  [ -f "$SELF" ] && [ -w "$(dirname "$SELF")" ] || { tell_warn "当前脚本路径不可写, 无法更新"; wait_key; return; }
+  local rel_api="https://api.github.com/repos/88860/S-Singbox-Manager/releases/latest"
   local file_api
   meta_tmp=$(mktemp "$(dirname "$SELF")/.sbm-meta.XXXXXX") || { tell_warn "无法创建临时文件"; wait_key; return; }
   register_cleanup "$meta_tmp"
-  if ! gh_curl_fetch "$ref_api" "$meta_tmp" 30 3 ||
-     ! script_ref=$(jq -er '.object.sha // empty' "$meta_tmp" 2>/dev/null) ||
-     ! [[ "$script_ref" =~ ^[0-9a-fA-F]{40}$ ]]; then
-    tell_warn "无法获取脚本版本校验信息, 请检查 GitHub 访问"; cleanup_release "$meta_tmp"; wait_key; return
+  if ! gh_curl_fetch "$rel_api" "$meta_tmp" 30 3 ||
+     ! rel_tag=$(jq -er '.tag_name // empty' "$meta_tmp" 2>/dev/null) ||
+     ! [[ "$rel_tag" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    tell_warn "无法获取最新正式版信息, 请检查 GitHub 访问"; cleanup_release "$meta_tmp"; wait_key; return
   fi
-  file_api="https://api.github.com/repos/88860/S-Singbox-Manager/contents/s.sh?ref=$script_ref"
+  asset_url=$(jq -r '(.assets // []) | map(select(.name == "s.sh")) | .[0].browser_download_url // ""' "$meta_tmp" 2>/dev/null || true)
+  tell "最新正式版: ${GREEN}${rel_tag}${PLAIN}"
+  file_api="https://api.github.com/repos/88860/S-Singbox-Manager/contents/s.sh?ref=$rel_tag"
   if ! gh_curl_fetch "$file_api" "$meta_tmp" 30 3 ||
      ! script_sha=$(jq -er '.sha // empty' "$meta_tmp" 2>/dev/null) ||
      ! [[ "$script_sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
-    tell_warn "无法获取脚本文件校验信息, 放弃更新"; cleanup_release "$meta_tmp"; wait_key; return
+    tell_warn "无法获取正式版脚本校验信息, 放弃更新"; cleanup_release "$meta_tmp"; wait_key; return
   fi
   self_sha=$(script_git_blob_sha "$SELF")
   if [ "$self_sha" = "$script_sha" ]; then
-    tell_ok "脚本已是最新版本 (v${SCRIPT_VERSION})"
+    tell_ok "脚本已是最新正式版 (${rel_tag})"
     cleanup_release "$meta_tmp"
     wait_key
     return
   fi
-  script_url="https://raw.githubusercontent.com/88860/S-Singbox-Manager/$script_ref/s.sh"
-  script_tmp=$(mktemp "$(dirname "$SELF")/.sbm-self.XXXXXX") || { tell_warn "无法创建临时文件"; cleanup_release "$meta_tmp"; wait_key; return; }
+  if ! prompt_yes "发现正式版 ${GREEN}${rel_tag}${PLAIN}${BOLD}${YELLOW}, 是否立即更新脚本"; then
+    cleanup_release "$meta_tmp"
+    wait_key
+    return
+  fi
+  script_url="https://raw.githubusercontent.com/88860/S-Singbox-Manager/$rel_tag/s.sh"
+  script_tmp=$(mktemp "$(dirname "$SELF")/.sbm-script.XXXXXX") || { tell_warn "无法创建临时文件"; cleanup_release "$meta_tmp"; wait_key; return; }
   register_cleanup "$script_tmp"
   blob_sha=""
-  if gh_curl_fetch "$script_url" "$script_tmp" 30 3 && [ -s "$script_tmp" ]; then
+  if [ -n "$asset_url" ] && gh_curl_fetch "$asset_url" "$script_tmp" 30 3 && [ -s "$script_tmp" ]; then
+    blob_sha=$(script_git_blob_sha "$script_tmp")
+  fi
+  if [ "$blob_sha" != "$script_sha" ] && gh_curl_fetch "$script_url" "$script_tmp" 30 3 && [ -s "$script_tmp" ]; then
     blob_sha=$(script_git_blob_sha "$script_tmp")
   fi
   if [ "$blob_sha" != "$script_sha" ] && command -v base64 >/dev/null 2>&1; then
@@ -99,16 +109,18 @@ run_update(){
     cleanup_release "$script_tmp"; wait_key; return
   fi
   if bash -n "$script_tmp" 2>/dev/null; then
-    if cmp -s "$script_tmp" "$SELF"; then tell_ok "脚本已是最新版本 (v${SCRIPT_VERSION})"
+    if cmp -s "$script_tmp" "$SELF"; then tell_ok "脚本已是最新正式版 (${rel_tag})"
     else
-      local new_ver
+      local new_ver display_ver
       new_ver=$(sed -n 's/^SCRIPT_VERSION="\([^"]*\)"/\1/p' "$script_tmp" | head -1)
+      display_ver="$rel_tag"
+      [ -n "$new_ver" ] && display_ver="v${new_ver}"
       if chmod 700 "$script_tmp" && mv -f "$script_tmp" "$SELF"; then
         unregister_cleanup "$script_tmp"
         if [ -n "$new_ver" ] && [ "$new_ver" = "$SCRIPT_VERSION" ]; then
-          tell_ok "脚本已同步最新提交 (v${new_ver} / ${script_ref:0:7}), 请重新运行本脚本生效"; exit 0
+          tell_ok "脚本已同步最新正式版 (${rel_tag}), 请重新运行本脚本生效"; exit 0
         else
-          tell_ok "脚本已更新${new_ver:+至 v$new_ver}, 请重新运行本脚本生效"; exit 0
+          tell_ok "脚本已更新至正式版 ${display_ver}, 请重新运行本脚本生效"; exit 0
         fi
       else tell_warn "脚本写入失败, 原脚本未修改"; fi
     fi

@@ -25,16 +25,43 @@ if [ "${#MODULES[@]}" -eq 0 ]; then
   exit 1
 fi
 
+RAW_FILE=$(mktemp)
 TMP_FILE=$(mktemp)
-trap 'rm -f "$TMP_FILE"' EXIT
+trap 'rm -f "$RAW_FILE" "$TMP_FILE"' EXIT
 
 for idx in "${!MODULES[@]}"; do
   mod="${MODULES[$idx]}"
   if [ "$idx" -gt 0 ]; then
-    printf '\n' >>"$TMP_FILE"
+    printf '\n' >>"$RAW_FILE"
   fi
-  cat "$mod" >>"$TMP_FILE"
+  cat "$mod" >>"$RAW_FILE"
 done
+
+awk '
+  NR == 1 { print; prev_blank = 1; next }
+  in_heredoc {
+    print
+    if ($0 == heredoc_end) { in_heredoc = 0; heredoc_end = "" }
+    prev_blank = 0
+    next
+  }
+  /^[[:space:]]*#/ { next }
+  /^[[:space:]]*$/ {
+    if (!prev_blank) { print ""; prev_blank = 1 }
+    next
+  }
+  {
+    print
+    prev_blank = 0
+    if (match($0, /<<-?[[:space:]]*[\047"]?([A-Za-z_][A-Za-z0-9_]*)[\047"]?[[:space:]]*$/)) {
+      line_tail = substr($0, RSTART, RLENGTH)
+      sub(/^<<-?[[:space:]]*[\047"]?/, "", line_tail)
+      sub(/[\047"]?[[:space:]]*$/, "", line_tail)
+      in_heredoc = 1
+      heredoc_end = line_tail
+    }
+  }
+' "$RAW_FILE" >"$TMP_FILE"
 
 bash -n "$TMP_FILE"
 

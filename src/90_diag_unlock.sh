@@ -200,7 +200,7 @@ unlock_probe_gemini(){
 
 unlock_probe_grok(){
   local mode=$1 pfx=$2
-  local hdr="${pfx}.hdr" body="${pfx}.body" loc="" 
+  local hdr="${pfx}.hdr" body="${pfx}.body" loc=""
   loc=$(unlock_cf_trace_loc "$mode" "https://grok.com/cdn-cgi/trace" "$hdr" "$body")
   if ! unlock_curl_do "$mode" "$hdr" "$body" "https://grok.com/" -L --max-redirs 3; then
     unlock_curl_err_result "$mode" "$UNLOCK_CURL_RC"; return
@@ -237,7 +237,7 @@ unlock_probe_grok(){
       printf 'blocked|风控拦截%s' "${loc:+ ($loc)}"; return
     fi
   fi
-  printf 'ok|解锁%s' "${loc:+ ($loc)}" 
+  printf 'ok|解锁%s' "${loc:+ ($loc)}"
 }
 
 unlock_netflix_extract_region(){

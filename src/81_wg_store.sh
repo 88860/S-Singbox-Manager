@@ -91,7 +91,24 @@ wg_valid_address(){
   if [[ $ip == *:* ]]; then
     [ "$prefix" -le 128 ] || return 1
     [[ "$ip" =~ ^[0-9A-Fa-f:]+$ ]] || return 1
-    getent ahostsv6 "$ip" >/dev/null 2>&1
+    awk -v s="$ip" 'BEGIN{
+      if (s ~ /:::/ || s ~ /^:[^:]/ || s ~ /[^:]:$/) exit 1
+      c = gsub(/::/, "::", s)
+      if (c > 1) exit 1
+      if (c == 1) {
+        split(s, sides, "::")
+        n1 = (sides[1] == "" ? 0 : split(sides[1], g1, ":"))
+        n2 = (sides[2] == "" ? 0 : split(sides[2], g2, ":"))
+        if (n1 + n2 > 7) exit 1
+        for (i = 1; i <= n1; i++) if (length(g1[i]) < 1 || length(g1[i]) > 4 || g1[i] !~ /^[0-9A-Fa-f]+$/) exit 1
+        for (i = 1; i <= n2; i++) if (length(g2[i]) < 1 || length(g2[i]) > 4 || g2[i] !~ /^[0-9A-Fa-f]+$/) exit 1
+      } else {
+        n = split(s, g, ":")
+        if (n != 8) exit 1
+        for (i = 1; i <= n; i++) if (length(g[i]) < 1 || length(g[i]) > 4 || g[i] !~ /^[0-9A-Fa-f]+$/) exit 1
+      }
+      exit 0
+    }'
   else
     [ "$prefix" -le 32 ] || return 1
     [[ "$ip" =~ ^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}$ ]] || return 1
@@ -212,7 +229,7 @@ wg_status_server(){
   tell "${SKY}本机公钥: ${PLAIN}${PURPLE}${public}${PLAIN}"
   tell ""
   tell "${SKY}客户端数量: ${PLAIN}${YELLOW}${peer_count}${PLAIN}"
-  while IFS=$'\t' read -r peer_name peer_ipv4 peer_ipv6 peer_pub; do
+  while IFS=$'\x1f' read -r peer_name peer_ipv4 peer_ipv6 peer_pub; do
     idx=$((idx + 1))
     [ -n "$peer_name" ] || peer_name="客户端 $idx"
     tell ""
@@ -220,7 +237,7 @@ wg_status_server(){
     tell "${SKY}IPv4: ${PLAIN}${CYAN}${peer_ipv4}${PLAIN}"
     tell "${SKY}IPv6: ${PLAIN}${CYAN}${peer_ipv6}${PLAIN}"
     tell "${SKY}公钥: ${PLAIN}${PURPLE}${peer_pub}${PLAIN}"
-  done < <(jq -r '(.clients // [])[] | [(.name // ""), (.ipv4 // ""), (.ipv6 // ""), (.public_key // "")] | @tsv' "$file" 2>/dev/null)
+  done < <(jq -r '(.clients // [])[] | [(.name // ""), (.ipv4 // ""), (.ipv6 // ""), (.public_key // "")] | join("\u001f")' "$file" 2>/dev/null)
   tell ""
 }
 

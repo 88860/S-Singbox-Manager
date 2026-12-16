@@ -129,20 +129,21 @@ wg_kernel_apply_iface(){
   local iface=$1 mtu=$2 addr4=$3 addr6=$4 conf_text=$5 tmp_conf
   wg_kernel_supported || { tell_warn "当前系统内核不支持 WireGuard 模块" >&2; return 1; }
   tmp_conf=$(mktemp) || return 1
+  register_cleanup "$tmp_conf"
   chmod 600 "$tmp_conf"
   printf '%s
 ' "$conf_text" >"$tmp_conf"
   if ! ip link show "$iface" >/dev/null 2>&1; then
-    ip link add dev "$iface" type wireguard || { rm -f "$tmp_conf"; return 1; }
+    ip link add dev "$iface" type wireguard || { cleanup_release "$tmp_conf"; return 1; }
   fi
   local wg_err=""
   if ! wg_err=$(wg setconf "$iface" "$tmp_conf" 2>&1); then
     APPLY_LAST_ERR="wg setconf($iface): ${wg_err%%$'\n'*}"
-    rm -f "$tmp_conf"
+    cleanup_release "$tmp_conf"
     wg_kernel_iface_down "$iface"
     return 1
   fi
-  rm -f "$tmp_conf"
+  cleanup_release "$tmp_conf"
   ip -4 addr flush dev "$iface" 2>/dev/null || true
   ip -6 addr flush dev "$iface" scope global 2>/dev/null || true
   if [ -n "$addr4" ]; then

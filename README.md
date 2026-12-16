@@ -7,7 +7,7 @@
 **纯 Bash 单文件 · 全功能 sing-box 交互式运维管理器**
 
 
-[![Version](https://img.shields.io/badge/Version-v26.12.1-00b894?style=flat-square)](https://github.com/88860/S-Singbox-Manager)
+[![Version](https://img.shields.io/badge/Version-v26.12.16-00b894?style=flat-square)](https://github.com/88860/S-Singbox-Manager)
 [![Shell](https://img.shields.io/badge/Shell-Bash-4eaa25?style=flat-square&logo=gnu-bash&logoColor=white)](https://www.gnu.org/software/bash/)
 [![Core](https://img.shields.io/badge/Core-sing--box-0984e3?style=flat-square)](https://github.com/SagerNet/sing-box)
 [![OS](https://img.shields.io/badge/OS-Debian%20%7C%20Ubuntu-e84393?style=flat-square&logo=debian&logoColor=white)](#快速开始)
@@ -62,7 +62,7 @@ curl -fsSL https://raw.githubusercontent.com/88860/S-Singbox-Manager/main/s.sh -
 | 命令 | 说明 |
 | :--- | :--- |
 | `s` | 唤起交互式主菜单 |
-| `s -v` / `s --version` | 查看当前脚本版本（如 `s v26.12.1`） |
+| `s -v` / `s --version` | 查看当前脚本版本（如 `s v26.12.16`） |
 
 
 ---
@@ -156,7 +156,7 @@ flowchart LR
 * **零中断换域名事务**：更换域名时自动拉起隔离的临时 `sing-box` 实例预签发新证书，完成公私钥匹配与有效期校验后再原子切换正式配置；任何异常自动回滚至旧域名与旧状态。
 * **多重 SSH 防失联保护**：启用 TUN 全局接管时，路由规则自动绕过当前 SSH 客户端 IP、本机 SSH 监听端口、`sshd`/`dropbear` 进程及本机网卡地址，防止接管后失联。
 * **强事务与原子落盘**：采用 `flock` 配置锁防止并发写入冲突，每次变更均经 `sing-box check` 预检、临时文件 `0600` 权限原子替换，服务启动失败自动回滚旧配置与跳跃规则。
-* **供应链完整性校验**：下载 `sing-box` 内核强制校验 GitHub Release 提供的 **SHA-256**；脚本自更新采用 **Git Commit Ref + Git Blob SHA-1 + `bash -n`** 三重校验，杜绝篡改或半截文件覆盖。
+* **供应链完整性校验**：下载 `sing-box` 内核强制校验 GitHub Release 提供的 **SHA-256**；菜单内手动更新脚本跟随 GitHub Releases 最新正式版，采用 **Release Tag + Git Blob SHA-1 + `bash -n`** 校验并经用户确认后替换，杜绝篡改或半截文件覆盖。
 * **最小权限与零日志膨胀**：`systemd` 服务仅授予必要 Capabilities 并启用 `NoNewPrivileges=true`；脚本不落盘持久化日志，`sing-box` 运行日志全权交由 `systemd-journald` 自动轮转清理。
 
 
@@ -171,7 +171,7 @@ flowchart LR
 
 
 ```text
-s 管理器 v26.12.1
+s 管理器 v26.12.16
 ├── 1. 服务端管理
 │   ├── 1. 创建协议 (VLESS / Trojan / Hysteria2 / TUIC / Shadowsocks / VMess / AnyTLS / SOCKS5 / Snell)
 │   ├── 2. 删除协议 (无 ACME 节点时可联动清理域名与证书)
@@ -261,7 +261,7 @@ systemctl restart systemd-journald
 
 ## 开发与项目结构
 
-本项目采用**模块化源码开发、单文件构建分发**的工程结构：源码按职责拆分至 `src/[0-9][0-9]_*.sh`（共 18 个分层模块），通过 `./scripts/build.sh` 确定性打包生成根目录 `s.sh`，完整兼容一键安装与内置自更新机制。详细分层说明请参阅 [ARCHITECTURE.md](ARCHITECTURE.md)，核心网络链路与架构红线请参阅 [BOUNDARIES.md](BOUNDARIES.md)。
+本项目采用**模块化源码开发、单文件构建分发**的工程结构：源码按职责拆分至 `src/[0-9][0-9]_*.sh`（共 18 个分层模块），通过 `./scripts/build.sh` 确定性打包生成根目录 `s.sh`，完整兼容一键安装与单文件部署。详细分层说明请参阅 [ARCHITECTURE.md](ARCHITECTURE.md)，核心网络链路与架构红线请参阅 [BOUNDARIES.md](BOUNDARIES.md)。
 
 ```bash
 make build   # 从 src/*.sh 重新打包生成 s.sh

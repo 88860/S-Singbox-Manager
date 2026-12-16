@@ -127,7 +127,7 @@ wait_for_certificate(){
 }
 
 setup_certificate(){
-  local domain email mode old_state v1 v2 v3 v4
+  local domain email mode old_state
   [ -n "$(state_get domain)" ] && [ -n "$(state_get email)" ] && certificate_ready "$(state_get domain)" && { CERT_PRE_STATE=""; return 0; }
   has_acme_support || { tell_warn "系统组件缺失, 无法进行自动签发"; wait_key; return 1; }
   old_state=$(state_snapshot) || return 1

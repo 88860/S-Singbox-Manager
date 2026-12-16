@@ -322,6 +322,19 @@ warp_trace(){
   [ -n "$ip" ] || return 1; printf '%s\t%s\t%s\t%s\n' "$ip" "$loc" "$colo" "$warp"
 }
 
+_warp_trace_dual(){
+  (
+    local t4="" t6="" p4="" p6=""
+    trap 'kill_tree "$p4"; kill_tree "$p6"; rm -f "$t4" "$t6"' EXIT
+    t4=$(mktemp) || exit 1; t6=$(mktemp) || exit 1
+    trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+    warp_trace 4 >"$t4" 2>/dev/null & p4=$!
+    warp_trace 6 >"$t6" 2>/dev/null & p6=$!
+    wait "$p4" "$p6" 2>/dev/null || true
+    printf '%s\n%s\n' "$(cat "$t4" 2>/dev/null)" "$(cat "$t6" 2>/dev/null)"
+  )
+}
+
 warp_exit_ok(){
   local mode=${1:-$(warp_mode_get)} info4 info6 w4 w6 dual_out attempt=0
   WARP_LAST_TRACE=""
@@ -340,17 +353,8 @@ warp_exit_ok(){
         if [ -n "$info6" ]; then WARP_LAST_TRACE="IPv6 未走 WARP (warp=${w6:-off})"; else WARP_LAST_TRACE="IPv6 探测超时, 请检查宿主机 UDP 2408 或 journalctl -u sing-box"; fi
         ;;
       dual)
-        dual_out=$(
-          t4=""; t6=""; p4=""; p6=""
-          trap 'kill_tree "$p4"; kill_tree "$p6"; rm -f "$t4" "$t6"' EXIT
-          t4=$(mktemp) || exit 1; t6=$(mktemp) || exit 1
-          trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
-          warp_trace 4 >"$t4" 2>/dev/null & p4=$!
-          warp_trace 6 >"$t6" 2>/dev/null & p6=$!
-          wait "$p4" "$p6" 2>/dev/null || true
-          printf '%s\n%s\n' "$(cut -f4 "$t4" 2>/dev/null)" "$(cut -f4 "$t6" 2>/dev/null)"
-        )
-        w4=$(sed -n '1p' <<<"$dual_out"); w6=$(sed -n '2p' <<<"$dual_out")
+        dual_out=$(_warp_trace_dual)
+        w4=$(sed -n '1p' <<<"$dual_out" | cut -f4); w6=$(sed -n '2p' <<<"$dual_out" | cut -f4)
         if { [ "$w4" = on ] || [ "$w4" = plus ]; } && { [ "$w6" = on ] || [ "$w6" = plus ]; }; then return 0; fi
         WARP_LAST_TRACE="IPv4=${w4:-超时}, IPv6=${w6:-超时}"
         ;;
@@ -365,16 +369,7 @@ warp_exit_ok(){
 warp_show_exit(){
   local mode trace_both info4 info6 ip4 ip6 loc4 loc6 colo4 colo6 warp4 warp6
   mode=$(warp_mode_get)
-  trace_both=$(
-    t4=""; t6=""; p4=""; p6=""
-    trap 'kill_tree "$p4"; kill_tree "$p6"; rm -f "$t4" "$t6"' EXIT
-    t4=$(mktemp) || exit 1; t6=$(mktemp) || exit 1
-    trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
-    warp_trace 4 >"$t4" 2>/dev/null & p4=$!
-    warp_trace 6 >"$t6" 2>/dev/null & p6=$!
-    wait "$p4" "$p6" 2>/dev/null || true
-    printf '%s\n%s\n' "$(cat "$t4" 2>/dev/null)" "$(cat "$t6" 2>/dev/null)"
-  )
+  trace_both=$(_warp_trace_dual)
   info4=$(sed -n '1p' <<<"$trace_both")
   info6=$(sed -n '2p' <<<"$trace_both")
   ip4=$(cut -f1 <<<"$info4"); loc4=$(cut -f2 <<<"$info4"); colo4=$(cut -f3 <<<"$info4"); warp4=$(cut -f4 <<<"$info4")
@@ -610,16 +605,7 @@ warp_status_view(){
   tell "${DIM}正在检测 WARP 状态...${PLAIN}"
   local mode trace_both info4 info6 ip4 ip6 loc4 loc6 colo4 colo6 warp4 warp6 started now created up_secs up_h up_m confirmed=0
   mode=$(warp_mode_get)
-  trace_both=$(
-    t4=""; t6=""; p4=""; p6=""
-    trap 'kill_tree "$p4"; kill_tree "$p6"; rm -f "$t4" "$t6"' EXIT
-    t4=$(mktemp) || exit 1; t6=$(mktemp) || exit 1
-    trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
-    warp_trace 4 >"$t4" 2>/dev/null & p4=$!
-    warp_trace 6 >"$t6" 2>/dev/null & p6=$!
-    wait "$p4" "$p6" 2>/dev/null || true
-    printf '%s\n%s\n' "$(cat "$t4" 2>/dev/null)" "$(cat "$t6" 2>/dev/null)"
-  )
+  trace_both=$(_warp_trace_dual)
   info4=$(sed -n '1p' <<<"$trace_both")
   info6=$(sed -n '2p' <<<"$trace_both")
   ip4=$(cut -f1 <<<"$info4"); loc4=$(cut -f2 <<<"$info4"); colo4=$(cut -f3 <<<"$info4"); warp4=$(cut -f4 <<<"$info4")

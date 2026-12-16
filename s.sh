@@ -1,15 +1,7 @@
 #!/usr/bin/env bash
-# ------------------------------------------------------------------------------
-# Module : 00_constants.sh
-# Layer  : Constants
-# Purpose: Global defaults, system paths, version, and upstream DNS/WG/WARP constants
-# ------------------------------------------------------------------------------
-
-# Shell environment
 export LC_ALL=C
 shopt -s nullglob
 
-# Runtime & rollback state
 CERT_BG_PID=""
 CERT_PENDING_NODE=""
 CERT_PENDING_APPLIED=0
@@ -30,7 +22,6 @@ PEER_FILES_CACHE=()
 CLEANUP_PATHS=()
 CLEANUP_PIDS=()
 
-# ANSI terminal palette
 RED=$'\033[1;31m'
 GREEN=$'\033[1;32m'
 CYAN=$'\033[1;36m'
@@ -43,7 +34,6 @@ DIM=$'\033[38;5;117m'
 BOLD=$'\033[1m'
 PLAIN=$'\033[0m'
 
-# System & manager paths
 SB_DIR=/etc/sing-box
 CONFIG=$SB_DIR/config.json
 SBM_DIR=/etc/sbm
@@ -60,9 +50,8 @@ CONFIG_LOCK=$SBM_DIR/config.lock
 WG_ROUTE_LOCK=$SBM_DIR/wg_route.lock
 APPLY_LAST_ERR=""
 
-# Script identity & core service metadata (SCRIPT_VERSION must stay at column 0)
 SELF=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")
-SCRIPT_VERSION="26.12.1"
+SCRIPT_VERSION="26.12.16"
 SHORTCUT=/usr/local/bin/s
 CORE=/usr/local/bin/sing-box
 SERVICE_UNIT=/etc/systemd/system/sing-box.service
@@ -70,7 +59,6 @@ DROPIN_DIR=/etc/systemd/system/sing-box.service.d
 DROPIN=$DROPIN_DIR/sbm.conf
 GH_API=https://api.github.com/repos/SagerNet/sing-box
 
-# Network interfaces, WireGuard routing marks & WARP endpoints
 TUN_IF=singbox
 WG_SRV_IF=wg-server
 WG_CLI_IF=wg-client
@@ -91,19 +79,12 @@ WARP_TRACE=https://www.cloudflare.com/cdn-cgi/trace
 CERT_TAG=acme-cert
 HOP_TABLE=sbm_hop
 
-# Upstream DNS defaults
 DNS_CF_HOST="cloudflare-dns.com"
 DNS_CF_V4='["1.1.1.1","1.0.0.1"]'
 DNS_CF_V6='["2606:4700:4700::1111","2606:4700:4700::1001"]'
 DNS_GG_HOST="dns.google"
 DNS_GG_V4='["8.8.8.8","8.8.4.4"]'
 DNS_GG_V6='["2001:4860:4860::8888","2001:4860:4860::8844"]'
-
-# ------------------------------------------------------------------------------
-# Module : 10_runtime.sh
-# Layer  : Foundation
-# Purpose: Exit/PID cleanup traps, interactive UI, string/IP helpers, and state.json store
-# ------------------------------------------------------------------------------
 
 register_cleanup(){ [ -n "$1" ] && CLEANUP_PATHS+=("$1"); }
 
@@ -499,13 +480,6 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-
-# ------------------------------------------------------------------------------
-# Module : 20_network.sh
-# Layer  : Network
-# Purpose: Interface/stack detection, port validation, hopping rules, and resolved DNS sync
-# ------------------------------------------------------------------------------
-
 NET_IPV4=""
 NET_IPV6=""
 NET_IF_V4=""
@@ -789,6 +763,7 @@ validate_port(){
   local port=$1 proto=$2 allow=${3:-}
   is_pos_int "$port" && [ "$port" -le 65535 ] || { tell_warn "端口格式无效" >&2; return 1; }
   [ "$port" = 80 ] && { tell_warn "端口 80 已保留给证书签发" >&2; return 1; }
+  [ "$port" = "$WG_DNS_PORT" ] && { tell_warn "端口 $WG_DNS_PORT 已保留给内部 DNS" >&2; return 1; }
   [ "$port" = 443 ] && [ "$proto" != "u" ] && [ "$(state_get challenge)" = "alpn" ] && { tell_warn "端口 443 已保留给 ALPN 证书签发" >&2; return 1; }
   [ "$port" = "$allow" ] && return 0
   grep -qx "$port" <<<"$(protected_ports)" && { tell_warn "已被节点或 SSH 占用" >&2; return 1; }
@@ -916,11 +891,11 @@ ssh_ports(){
     [ -n "$SSH_CONNECTION" ] && awk '{print $4}' <<<"$SSH_CONNECTION"
     ss -Hlntp 2>/dev/null | awk '/users:\(\("(sshd|sshd-session|dropbear)"/{print $4}' | sed 's/.*://'
     systemctl show -p Listen --value ssh.socket sshd.socket 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i ~ /:[0-9]+$/ || $i ~ /^[0-9]+$/){sub(/.*:/,"",$i); print $i}}'
-    [ -f /etc/ssh/sshd_config ] && sed -n 's/^[[:space:]]*[Pp]ort[[:space:]]\+\([0-9]\+\).*/\1/p' /etc/ssh/sshd_config
+    [ -f /etc/ssh/sshd_config ] && sed -n 's/^[[:space:]]*[Pp]ort[[:space:]=]\+\([0-9]\+\).*/\1/p' /etc/ssh/sshd_config
     if [ -d /etc/ssh/sshd_config.d ]; then
       for _ssh_conf in /etc/ssh/sshd_config.d/*.conf; do
         [ -f "$_ssh_conf" ] || continue
-        sed -n 's/^[[:space:]]*[Pp]ort[[:space:]]\+\([0-9]\+\).*/\1/p' "$_ssh_conf"
+        sed -n 's/^[[:space:]]*[Pp]ort[[:space:]=]\+\([0-9]\+\).*/\1/p' "$_ssh_conf"
       done
     fi
     command -v sshd >/dev/null 2>&1 && sshd -T 2>/dev/null | awk '/^port /{print $2}'
@@ -936,7 +911,7 @@ node_ports(){
 }
 
 protected_ports(){
-  { ssh_ports; node_ports; wg_config_listen_port; } | grep -E '^[1-9][0-9]*$' | sort -un
+  { ssh_ports; node_ports; wg_config_listen_port; printf '%s\n' "$WG_DNS_PORT"; } | grep -E '^[1-9][0-9]*$' | sort -un
 }
 
 listening_ports(){ ss -Hln"$1" 2>/dev/null | awk '{print $4}' | sed 's/.*://' | grep -E '^[0-9]+$' | sort -u; }
@@ -949,6 +924,7 @@ singbox_listening_ports(){
 hopping_node(){
   local file value
   for file in "$NODE_DIR"/*.json; do
+    [ -e "$file" ] || continue
     value=$(jq -r '.hopping//""' "$file" 2>/dev/null) || return 2
     [ -n "$value" ] && { printf '%s' "$file"; return 0; }
   done
@@ -999,13 +975,6 @@ detect_phys_stack(){
     PHYS_STACK="both"; PHYS_STRATEGY="prefer_ipv4"
   fi
 }
-
-
-# ------------------------------------------------------------------------------
-# Module : 30_acme.sh
-# Layer  : TLS / ACME
-# Purpose: Domain validation, shared ACME challenge selector, and certificate lifecycle
-# ------------------------------------------------------------------------------
 
 ACME_CHALLENGE_RESULT=""
 
@@ -1130,7 +1099,7 @@ wait_for_certificate(){
 }
 
 setup_certificate(){
-  local domain email mode old_state v1 v2 v3 v4
+  local domain email mode old_state
   [ -n "$(state_get domain)" ] && [ -n "$(state_get email)" ] && certificate_ready "$(state_get domain)" && { CERT_PRE_STATE=""; return 0; }
   has_acme_support || { tell_warn "系统组件缺失, 无法进行自动签发"; wait_key; return 1; }
   old_state=$(state_snapshot) || return 1
@@ -1193,13 +1162,6 @@ acme_domain_assets_exist(){
   return 1
 }
 
-
-# ------------------------------------------------------------------------------
-# Module : 40_singbox_compiler.sh
-# Layer  : Config Compiler
-# Purpose: Declarative sing-box JSON compiler (inbounds, exit, TUN, route, DNS)
-# ------------------------------------------------------------------------------
-
 config_build_inbounds(){
   local domain=$1 node_files tls_extra='{}' providers='[]' file
   local listen_addr; listen_addr=$(default_listen_addr)
@@ -1230,8 +1192,7 @@ config_build_inbounds(){
 
 config_build_exit(){
   local selected=$1 dns_direct_tag=$2 phys_stack=${3:-both} phys_strategy
-  local outbounds peer_host='' final='direct' use_tun=0 exit_if=''
-  outbounds=$(jq -cn --argjson mark "$WG_FWMARK_BYPASS_DEC" '[{type:"direct",tag:"direct",routing_mark:$mark,udp_fragment:true}]')
+  local outbounds='' peer_host='' final='direct' use_tun=0 exit_if=''
   case "$phys_stack" in
     v4) phys_strategy="ipv4_only" ;;
     v6) phys_strategy="ipv6_only" ;;
@@ -1239,26 +1200,27 @@ config_build_exit(){
   esac
 
   if [ "$selected" = "wireguard" ] && wg_cli_enabled; then
-    outbounds=$(jq -cn --argjson base "$outbounds" --arg iface "$WG_CLI_IF" --argjson tmark "$WG_FWMARK_TUN_DNS_DEC" '$base + [{type:"direct",tag:"wireguard",bind_interface:$iface,routing_mark:$tmark,udp_fragment:true}]') || return 1
+    outbounds=$(jq -cn --argjson mark "$WG_FWMARK_BYPASS_DEC" --arg iface "$WG_CLI_IF" --argjson tmark "$WG_FWMARK_TUN_DNS_DEC" '[{type:"direct",tag:"direct",routing_mark:$mark,udp_fragment:true},{type:"direct",tag:"wireguard",bind_interface:$iface,routing_mark:$tmark,udp_fragment:true}]') || return 1
     peer_host=$(wg_config_peer_host)
     final="wireguard"; use_tun=0; exit_if="$WG_CLI_IF"
   elif [ "$selected" = "warp" ]; then
     local warp_params=""
     warp_params=$(warp_resolve_params) || { tell_warn "WARP 配置不完整" >&2; return 1; }
-    outbounds=$(jq -cn --argjson base "$outbounds" --arg iface "$WARP_IF" --argjson tmark "$WG_FWMARK_TUN_DNS_DEC" '$base + [{type:"direct",tag:"warp",bind_interface:$iface,routing_mark:$tmark,udp_fragment:true}]') || return 1
+    outbounds=$(jq -cn --argjson mark "$WG_FWMARK_BYPASS_DEC" --arg iface "$WARP_IF" --argjson tmark "$WG_FWMARK_TUN_DNS_DEC" '[{type:"direct",tag:"direct",routing_mark:$mark,udp_fragment:true},{type:"direct",tag:"warp",bind_interface:$iface,routing_mark:$tmark,udp_fragment:true}]') || return 1
     peer_host=$(jq -r '.endpoint_host' <<<"$warp_params")
     final="warp"; use_tun=0; exit_if="$WARP_IF"
   elif [ "$selected" != direct ] && [ "$selected" != wireguard ] && [ "$selected" != warp ]; then
     if [ -f "$PEER_DIR/$selected.json" ]; then
-      outbounds=$(jq -n --argjson base "$outbounds" --slurpfile peer "$PEER_DIR/$selected.json" \
+      outbounds=$(jq -cn --slurpfile peer "$PEER_DIR/$selected.json" \
         --arg resolver "$dns_direct_tag" --arg pstrat "$phys_strategy" \
-        '$base + [($peer[0].outbound + {domain_resolver:{server:$resolver,strategy:$pstrat}})]') || return 1
+        '[{type:"direct",tag:"direct",udp_fragment:true}, ($peer[0].outbound + {domain_resolver:{server:$resolver,strategy:$pstrat}})]') || return 1
       final=$selected; use_tun=1
       peer_host=$(client_peer_server "$PEER_DIR/$selected.json")
     else
       tell_warn "出口节点 $selected 文件不存在, 回退直连" >&2
     fi
   fi
+  [ -n "$outbounds" ] || outbounds=$(jq -cn --argjson mark "$WG_FWMARK_BYPASS_DEC" '[{type:"direct",tag:"direct",routing_mark:$mark,udp_fragment:true}]') || return 1
 
   jq -n --argjson outbounds "$outbounds" \
     --arg host "$peer_host" --arg final "$final" --argjson tun "$use_tun" --arg eif "$exit_if" \
@@ -1356,10 +1318,10 @@ config_build_rules(){
 }
 
 config_build_dns(){
-  local dns_strategy=$1 final=$2 warp_mode=${3:-} phys_stack=${4:-both} peer_host=${5:-} v6_kernel=${6:-1} exit_if=${7:-}
+  local dns_strategy=$1 final=$2 warp_mode=${3:-} phys_stack=${4:-both} peer_host=${5:-} v6_kernel=${6:-1} exit_if=${7:-} use_tun=${8:-0}
   jq -n --arg strategy "$dns_strategy" --arg detour "$final" --arg warp_mode "$warp_mode" \
         --arg phys "$phys_stack" --arg peer "$peer_host" --argjson v6 "$v6_kernel" \
-        --arg eif "$exit_if" --argjson mark "$WG_FWMARK_BYPASS_DEC" --argjson tmark "$WG_FWMARK_TUN_DNS_DEC" \
+        --arg eif "$exit_if" --argjson tun "$use_tun" --argjson mark "$WG_FWMARK_BYPASS_DEC" --argjson tmark "$WG_FWMARK_TUN_DNS_DEC" \
         --arg cf_host "$DNS_CF_HOST" --argjson cf_v4 "$DNS_CF_V4" --argjson cf_v6 "$DNS_CF_V6" \
         --arg gg_host "$DNS_GG_HOST" --argjson gg_v4 "$DNS_GG_V4" --argjson gg_v6 "$DNS_GG_V6" '
     def doh($tag; $srv; $sni; $extra):
@@ -1381,12 +1343,13 @@ config_build_dns(){
     (if $phys=="v4" then $gg_v4 elif $phys=="v6" then $gg_v6 else ($gg_v4 + $gg_v6) end) as $gg_ips |
     (if $phys=="v4" then "ipv4_only" elif $phys=="v6" then "ipv6_only" else "prefer_ipv4" end) as $pstrat |
     {type:"hosts",tag:"dns-bootstrap",path:[],predefined:{($cf_host):$cf_ips,($gg_host):$gg_ips}} as $bootstrap |
-    ({routing_mark:$mark,domain_resolver:{server:"dns-bootstrap",strategy:$pstrat}}) as $d_extra |
-    ([doh("dns-direct";"cloudflare-dns.com";"cloudflare-dns.com";$d_extra),
-      doh("dns-direct-google";"dns.google";"dns.google";$d_extra)]
+    (if $tun == 1 then {} else {routing_mark:$mark} end) as $d_mark |
+    ($d_mark + {domain_resolver:{server:"dns-bootstrap",strategy:$pstrat}}) as $d_extra |
+    ([doh("dns-direct";$cf_host;$cf_host;$d_extra),
+      doh("dns-direct-google";$gg_host;$gg_host;$d_extra)]
      + if $phys=="both" then
-         [doh("dns-direct-cf6";"2606:4700:4700::1111";"cloudflare-dns.com";{routing_mark:$mark}),
-          doh("dns-direct-gg6";"2001:4860:4860::8888";"dns.google";{routing_mark:$mark})]
+         [doh("dns-direct-cf6";$cf_v6[0];$cf_host;$d_mark),
+          doh("dns-direct-gg6";$gg_v6[0];$gg_host;$d_mark)]
        else [] end) as $direct_servers |
     to_targets($direct_servers; "^dns-direct-?"; "d-") as $direct_targets |
     (if $detour!="direct" and $peer!="" and (($peer|test("^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$"))|not) and ((($peer|test("^[0-9a-fA-F:]+$")) and ($peer|contains(":")))|not)
@@ -1396,29 +1359,29 @@ config_build_dns(){
     if $detour=="direct" then
       {timeout:"3s",optimistic:true,servers:([$bootstrap]+$direct_servers),rules:make_race_rules($direct_targets),final:"dns-direct",strategy:$strategy}
     else
-      ({bind_interface:$eif}) as $if_extra |
+      ({bind_interface:$eif,routing_mark:$tmark}) as $if_extra |
       (if $detour=="wireguard" and $v6==0 then
-         [wg_udp("dns-remote";"1.1.1.1";$eif),
-          wg_udp("dns-remote-google";"8.8.8.8";$eif)]
+         [wg_udp("dns-remote";$cf_v4[0];$eif),
+          wg_udp("dns-remote-google";$gg_v4[0];$eif)]
        elif $detour=="wireguard" then
-         [wg_udp("dns-remote";"1.1.1.1";$eif),
-          wg_udp("dns-remote-google";"8.8.8.8";$eif),
-          wg_udp("dns-remote-cf6";"2606:4700:4700::1111";$eif),
-          wg_udp("dns-remote-gg6";"2001:4860:4860::8888";$eif)]
+         [wg_udp("dns-remote";$cf_v4[0];$eif),
+          wg_udp("dns-remote-google";$gg_v4[0];$eif),
+          wg_udp("dns-remote-cf6";$cf_v6[0];$eif),
+          wg_udp("dns-remote-gg6";$gg_v6[0];$eif)]
        elif $detour=="warp" and $warp_mode=="ipv6" then
-         [doh("dns-remote";"2606:4700:4700::1111";"cloudflare-dns.com";$if_extra),
-          doh("dns-remote-google";"2001:4860:4860::8888";"dns.google";$if_extra)]
+         [doh("dns-remote";$cf_v6[0];$cf_host;$if_extra),
+          doh("dns-remote-google";$gg_v6[0];$gg_host;$if_extra)]
        elif ($detour=="warp" and $warp_mode=="ipv4") or ($detour=="warp" and $v6==0) then
-         [doh("dns-remote";"1.1.1.1";"cloudflare-dns.com";$if_extra),
-          doh("dns-remote-google";"8.8.8.8";"dns.google";$if_extra)]
+         [doh("dns-remote";$cf_v4[0];$cf_host;$if_extra),
+          doh("dns-remote-google";$gg_v4[0];$gg_host;$if_extra)]
        elif $detour=="warp" then
-         [doh("dns-remote";"1.1.1.1";"cloudflare-dns.com";$if_extra),
-          doh("dns-remote-google";"8.8.8.8";"dns.google";$if_extra),
-          doh("dns-remote-cf6";"2606:4700:4700::1111";"cloudflare-dns.com";$if_extra),
-          doh("dns-remote-gg6";"2001:4860:4860::8888";"dns.google";$if_extra)]
+         [doh("dns-remote";$cf_v4[0];$cf_host;$if_extra),
+          doh("dns-remote-google";$gg_v4[0];$gg_host;$if_extra),
+          doh("dns-remote-cf6";$cf_v6[0];$cf_host;$if_extra),
+          doh("dns-remote-gg6";$gg_v6[0];$gg_host;$if_extra)]
        else
-         [doh("dns-remote";"cloudflare-dns.com";"cloudflare-dns.com";{detour:$detour}),
-          doh("dns-remote-google";"dns.google";"dns.google";{detour:$detour})]
+         [doh("dns-remote";$cf_host;$cf_host;{detour:$detour}),
+          doh("dns-remote-google";$gg_host;$gg_host;{detour:$detour})]
        end) as $remote_servers |
       {timeout:"3s",optimistic:true,servers:([$bootstrap]+$direct_servers+$remote_servers),
        rules:($peer_rules+make_race_rules(to_targets($remote_servers;"^dns-remote-?";"r-"))),
@@ -1481,7 +1444,7 @@ build_config(){
 
   rules=$(config_build_rules "$peer_host" "$( [ "$final" = warp ] && warp_mode_get || printf dual )" "$use_tun" "$final" "$has_dns_in") || return 1
   if [ "$use_tun" = 1 ]; then auto_detect="true"; else auto_detect="false"; fi
-  dns_block=$(config_build_dns "$dns_strategy" "$final" "${warp_mode:-}" "$PHYS_STACK" "$peer_host" "$PHYS_V6_KERNEL" "$exit_if") || return 1
+  dns_block=$(config_build_dns "$dns_strategy" "$final" "${warp_mode:-}" "$PHYS_STACK" "$peer_host" "$PHYS_V6_KERNEL" "$exit_if" "$use_tun") || return 1
 
   jq -n --argjson inbounds "$inbounds" --argjson outbounds "$outbounds" \
         --argjson rules "$rules" \
@@ -1496,12 +1459,6 @@ build_config(){
             auto_detect_interface:$auto_detect}}
     | if ($providers|length)>0 then .certificate_providers=$providers else . end'
 }
-
-# ------------------------------------------------------------------------------
-# Module : 41_singbox_service.sh
-# Layer  : Service Runtime
-# Purpose: sing-box binary installer, systemd unit/drop-in, and transactional apply/rollback
-# ------------------------------------------------------------------------------
 
 core_version(){
   [ -x "$CORE" ] || return 0
@@ -1769,12 +1726,6 @@ apply_config(){
 }
 
 apply_config_quiet(){ apply_config >/dev/null 2>&1; }
-
-# ------------------------------------------------------------------------------
-# Module : 50_uri_codec.sh
-# Layer  : URI Codec
-# Purpose: Protocol share-URI renderer and inbound/outbound URI parser
-# ------------------------------------------------------------------------------
 
 render_share_uri(){
   local file=$1 kind name port meta hopping mode host uri
@@ -2227,18 +2178,9 @@ uri_to_outbound(){
   printf '%s' "$outbound"
 }
 
-
-# ------------------------------------------------------------------------------
-# Module : 60_server_store.sh
-# Layer  : Server Store
-# Purpose: Server node metadata, storage, CRUD/domain transactions, rollback, and validators
-# ------------------------------------------------------------------------------
-
-server_node_meta(){ jq -r '[(.name // .tag // ""), (.kind // ""), (.tls_mode // "")] | @tsv' "$1" 2>/dev/null; }
+server_node_meta(){ jq -r '[(.name // .tag // ""), (.kind // ""), (.tls_mode // "")] | join("\u001f")' "$1" 2>/dev/null; }
 
 server_node_name(){ jq -r '.name // .tag // ""' "$1" 2>/dev/null; }
-
-server_node_kind(){ jq -r '.kind // ""' "$1" 2>/dev/null; }
 
 server_node_tls_mode(){ jq -r '.tls_mode // ""' "$1" 2>/dev/null; }
 
@@ -2511,12 +2453,6 @@ unique_tag(){
   printf '%s' "$tag"
 }
 
-# ------------------------------------------------------------------------------
-# Module : 61_server_builders.sh
-# Layer  : Server Builders
-# Purpose: Protocol node builders (VLESS, Trojan, VMess, SS, Hy2, TUIC, AnyTLS, SOCKS, Snell)
-# ------------------------------------------------------------------------------
-
 create_shadowsocks(){
   local method=${1:-2022-blake3-aes-256-gcm} name port password tag body
   ui_title "创建 Shadowsocks"
@@ -2669,7 +2605,7 @@ create_hysteria2(){
   setup_certificate || return
   port=$(prompt_port u "")
   password=$(prompt "连接密码 (留空自动生成)" "$(random_password)")
-  prompt_hy2_cc "创建 Hysteria2" 2 0 0 bbr_profile up_mbps down_mbps
+  prompt_hy2_cc "创建 Hysteria2" 3 0 0 bbr_profile up_mbps down_mbps
   obfs_type=""; obfs_password=""; min_pkt=""; max_pkt=""
   if prompt_yes "是否配置协议混淆"; then
     menu_item 1 "Salamander"; menu_item 2 "Gecko"
@@ -2845,12 +2781,6 @@ create_snell(){
   save_node "$NODE_DIR/$tag.json" "$body"
 }
 
-# ------------------------------------------------------------------------------
-# Module : 62_server_menus.sh
-# Layer  : Server UI
-# Purpose: Interactive server node creation, editing, domain switch, and management menus
-# ------------------------------------------------------------------------------
-
 menu_create_protocol(){
   while :; do
     ui_title "创建协议"
@@ -2922,8 +2852,13 @@ menu_delete_protocol(){
   while :; do
     local file was_acme status deleted=0
     select_node file "删除协议" || return
-    local del_name; del_name=$(server_node_name "$file"); [ -n "$del_name" ] || del_name=$(basename "$file"); prompt_yes "确认删除 $del_name" || continue
-    was_acme=$(server_node_tls_mode "$file") || was_acme=""
+    local del_name="" _del_kind="" _del_meta=""
+    if _del_meta=$(server_node_meta "$file"); then
+      IFS=$'\x1f' read -r del_name _del_kind was_acme <<<"$_del_meta"
+    else
+      was_acme=""
+    fi
+    [ -n "$del_name" ] || del_name=$(basename "$file"); prompt_yes "确认删除 $del_name" || continue
     if server_delete_node "$file"; then
       deleted=1
       tell_ok "已删除"
@@ -2963,7 +2898,7 @@ menu_delete_protocol(){
 }
 
 menu_server_info(){
-  local file port proto status count=0 tcp_list udp_list exit_txt
+  local file port proto status count=0 tcp_list udp_list exit_txt n_name n_kind _n_meta
   reload_net_cache
   tcp_list=$(singbox_listening_ports t); udp_list=$(singbox_listening_ports u)
   exit_txt=$(exit_label)
@@ -2975,15 +2910,18 @@ menu_server_info(){
   fi
   for file in "$NODE_DIR"/*.json; do
     [ -e "$file" ] || continue
-    count=$((count+1)); port=$(jq -r '.port // ""' "$file" 2>/dev/null) || { tell_warn "节点配置读取失败: $file"; continue; }; proto=$(jq -r '.proto // ""' "$file" 2>/dev/null) || { tell_warn "节点配置读取失败: $file"; continue; }
-    if [ "$(server_node_kind "$file")" = shadowsocks ]; then
+    n_name=""; n_kind=""; _n_meta=""
+    count=$((count+1))
+    _n_meta=$(jq -r '[(.name // .tag // ""), (.kind // ""), (.port // "" | tostring), (.proto // "")] | join("\u001f")' "$file" 2>/dev/null) || { tell_warn "节点配置读取失败: $file"; continue; }
+    IFS=$'\x1f' read -r n_name n_kind port proto <<<"$_n_meta"
+    if [ "$n_kind" = shadowsocks ]; then
       { grep -qx "$port" <<<"$tcp_list" || grep -qx "$port" <<<"$udp_list"; } && status="${GREEN}正常监听${PLAIN}" || status="${RED}未在监听${PLAIN}"
     elif [ "$proto" = u ]; then
       grep -qx "$port" <<<"$udp_list" && status="${GREEN}正常监听${PLAIN}" || status="${RED}未在监听${PLAIN}"
     else
       grep -qx "$port" <<<"$tcp_list" && status="${GREEN}正常监听${PLAIN}" || status="${RED}未在监听${PLAIN}"
     fi
-    tell ""; tell "${PURPLE}$(server_node_name "$file")${PLAIN} ${CYAN}[$(server_node_kind "$file")]${PLAIN} ${SKY}| 端口${PLAIN} ${YELLOW}${port}${PLAIN} ${status}"
+    tell ""; tell "${PURPLE}${n_name}${PLAIN} ${CYAN}[${n_kind}]${PLAIN} ${SKY}| 端口${PLAIN} ${YELLOW}${port}${PLAIN} ${status}"
     render_share_uri "$file"
   done
   [ "$count" = 0 ] && tell "\n暂无节点"
@@ -2991,13 +2929,16 @@ menu_server_info(){
 }
 
 menu_change_domain(){
-  local new_domain old_domain old_state file count=0 email mode had_new_assets=0 status v1 v2 v3 v4 reset_challenge=0
+  local new_domain old_domain old_state file count=0 email mode had_new_assets=0 status reset_challenge=0 d_name d_kind d_tls _d_meta
   ui_title "更换域名"
   old_domain=$(state_get domain || true)
   tell "当前域名: ${old_domain:-无}"; tell "绑定节点:"
   for file in "$NODE_DIR"/*.json; do
     [ -e "$file" ] || continue
-    if [ "$(server_node_tls_mode "$file")" = acme ]; then tell "- $(server_node_name "$file") [$(server_node_kind "$file")]"; count=$((count+1)); fi
+    d_name=""; d_kind=""; d_tls=""; _d_meta=""
+    _d_meta=$(server_node_meta "$file") || continue
+    IFS=$'\x1f' read -r d_name d_kind d_tls <<<"$_d_meta"
+    if [ "$d_tls" = acme ]; then tell "- ${d_name} [${d_kind}]"; count=$((count+1)); fi
   done
   [ "$count" = 0 ] && { tell "当前没有绑定域名的协议节点, 请先创建需要证书的协议"; wait_key; return; }
   echo ""
@@ -3547,12 +3488,6 @@ menu_modify_protocol(){
   done
 }
 
-# ------------------------------------------------------------------------------
-# Module : 70_client.sh
-# Layer  : Client Domain
-# Purpose: Client outbound peer store, latency/exit-IP inspection, and client menus
-# ------------------------------------------------------------------------------
-
 client_peer_tag(){ jq -r '.tag // ""' "$1" 2>/dev/null; }
 
 client_peer_name(){ jq -r '.name // .tag // ""' "$1" 2>/dev/null; }
@@ -3883,12 +3818,12 @@ render_client_ip_status(){
   info4=$(sed -n '1p' <<<"$pair")
   info6=$(sed -n '2p' <<<"$pair")
   if [ -n "$info4" ]; then
-    IFS=$'\t' read -r ip country asn name <<<"$info4"
+    ip=$(cut -f1 <<<"$info4"); country=$(cut -f2 <<<"$info4"); asn=$(cut -f3 <<<"$info4"); name=$(cut -f4 <<<"$info4")
     tell "IPv4: ${GREEN}${ip}${PLAIN} | 地区: ${YELLOW}${country}${PLAIN}"
     tell "所属: ${CYAN}${name}${PLAIN} | ASN: ${PURPLE}${asn}${PLAIN}"
   else tell "IPv4: ${RED}无或不可用${PLAIN}"; fi
   if [ -n "$info6" ]; then
-    IFS=$'\t' read -r ip country asn name <<<"$info6"
+    ip=$(cut -f1 <<<"$info6"); country=$(cut -f2 <<<"$info6"); asn=$(cut -f3 <<<"$info6"); name=$(cut -f4 <<<"$info6")
     tell "IPv6: ${GREEN}${ip}${PLAIN} | 地区: ${YELLOW}${country}${PLAIN}"
     tell "所属: ${CYAN}${name}${PLAIN} | ASN: ${PURPLE}${asn}${PLAIN}"
   else tell "IPv6: ${RED}无或不可用${PLAIN}"; fi
@@ -3934,13 +3869,6 @@ menu_client(){
     esac
   done
 }
-
-
-# ------------------------------------------------------------------------------
-# Module : 80_wg_kernel.sh
-# Layer  : WG Kernel
-# Purpose: Kernel WireGuard interface management and Linux policy-routing / fwmark engine
-# ------------------------------------------------------------------------------
 
 wg_kernel_supported(){
   command -v wg >/dev/null 2>&1 || return 1
@@ -4067,20 +3995,21 @@ wg_kernel_apply_iface(){
   local iface=$1 mtu=$2 addr4=$3 addr6=$4 conf_text=$5 tmp_conf
   wg_kernel_supported || { tell_warn "当前系统内核不支持 WireGuard 模块" >&2; return 1; }
   tmp_conf=$(mktemp) || return 1
+  register_cleanup "$tmp_conf"
   chmod 600 "$tmp_conf"
   printf '%s
 ' "$conf_text" >"$tmp_conf"
   if ! ip link show "$iface" >/dev/null 2>&1; then
-    ip link add dev "$iface" type wireguard || { rm -f "$tmp_conf"; return 1; }
+    ip link add dev "$iface" type wireguard || { cleanup_release "$tmp_conf"; return 1; }
   fi
   local wg_err=""
   if ! wg_err=$(wg setconf "$iface" "$tmp_conf" 2>&1); then
     APPLY_LAST_ERR="wg setconf($iface): ${wg_err%%$'\n'*}"
-    rm -f "$tmp_conf"
+    cleanup_release "$tmp_conf"
     wg_kernel_iface_down "$iface"
     return 1
   fi
-  rm -f "$tmp_conf"
+  cleanup_release "$tmp_conf"
   ip -4 addr flush dev "$iface" 2>/dev/null || true
   ip -6 addr flush dev "$iface" scope global 2>/dev/null || true
   if [ -n "$addr4" ]; then
@@ -4348,12 +4277,6 @@ add rule inet ${WG_NFT_TABLE} warp_ingress ip saddr ${exit_ep_ip} udp sport ${ex
   return 0
 }
 
-# ------------------------------------------------------------------------------
-# Module : 81_wg_store.sh
-# Layer  : WG Store
-# Purpose: WireGuard config store, keypair/IP validation, transactions, and status views
-# ------------------------------------------------------------------------------
-
 wg_srv_exists(){ [ -f "$WG_SRV_CONF" ]; }
 
 wg_srv_enabled(){ [ -f "$WG_SRV_CONF" ] && [ "$(jq -r '.enabled//false' "$WG_SRV_CONF")" = true ]; }
@@ -4441,7 +4364,24 @@ wg_valid_address(){
   if [[ $ip == *:* ]]; then
     [ "$prefix" -le 128 ] || return 1
     [[ "$ip" =~ ^[0-9A-Fa-f:]+$ ]] || return 1
-    getent ahostsv6 "$ip" >/dev/null 2>&1
+    awk -v s="$ip" 'BEGIN{
+      if (s ~ /:::/ || s ~ /^:[^:]/ || s ~ /[^:]:$/) exit 1
+      c = gsub(/::/, "::", s)
+      if (c > 1) exit 1
+      if (c == 1) {
+        split(s, sides, "::")
+        n1 = (sides[1] == "" ? 0 : split(sides[1], g1, ":"))
+        n2 = (sides[2] == "" ? 0 : split(sides[2], g2, ":"))
+        if (n1 + n2 > 7) exit 1
+        for (i = 1; i <= n1; i++) if (length(g1[i]) < 1 || length(g1[i]) > 4 || g1[i] !~ /^[0-9A-Fa-f]+$/) exit 1
+        for (i = 1; i <= n2; i++) if (length(g2[i]) < 1 || length(g2[i]) > 4 || g2[i] !~ /^[0-9A-Fa-f]+$/) exit 1
+      } else {
+        n = split(s, g, ":")
+        if (n != 8) exit 1
+        for (i = 1; i <= n; i++) if (length(g[i]) < 1 || length(g[i]) > 4 || g[i] !~ /^[0-9A-Fa-f]+$/) exit 1
+      }
+      exit 0
+    }'
   else
     [ "$prefix" -le 32 ] || return 1
     [[ "$ip" =~ ^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}$ ]] || return 1
@@ -4562,7 +4502,7 @@ wg_status_server(){
   tell "${SKY}本机公钥: ${PLAIN}${PURPLE}${public}${PLAIN}"
   tell ""
   tell "${SKY}客户端数量: ${PLAIN}${YELLOW}${peer_count}${PLAIN}"
-  while IFS=$'\t' read -r peer_name peer_ipv4 peer_ipv6 peer_pub; do
+  while IFS=$'\x1f' read -r peer_name peer_ipv4 peer_ipv6 peer_pub; do
     idx=$((idx + 1))
     [ -n "$peer_name" ] || peer_name="客户端 $idx"
     tell ""
@@ -4570,7 +4510,7 @@ wg_status_server(){
     tell "${SKY}IPv4: ${PLAIN}${CYAN}${peer_ipv4}${PLAIN}"
     tell "${SKY}IPv6: ${PLAIN}${CYAN}${peer_ipv6}${PLAIN}"
     tell "${SKY}公钥: ${PLAIN}${PURPLE}${peer_pub}${PLAIN}"
-  done < <(jq -r '(.clients // [])[] | [(.name // ""), (.ipv4 // ""), (.ipv6 // ""), (.public_key // "")] | @tsv' "$file" 2>/dev/null)
+  done < <(jq -r '(.clients // [])[] | [(.name // ""), (.ipv4 // ""), (.ipv6 // ""), (.public_key // "")] | join("\u001f")' "$file" 2>/dev/null)
   tell ""
 }
 
@@ -4649,12 +4589,6 @@ wg_status_all(){
   tell ""
   wait_key
 }
-
-# ------------------------------------------------------------------------------
-# Module : 82_wg_menus.sh
-# Layer  : WG UI
-# Purpose: WireGuard server/client interactive initialization, peer CRUD, and menus
-# ------------------------------------------------------------------------------
 
 wg_srv_status_brief(){
   if ! wg_srv_exists; then
@@ -5261,12 +5195,6 @@ wg_delete_client(){
   wait_key
 }
 
-# ------------------------------------------------------------------------------
-# Module : 85_warp.sh
-# Layer  : WARP Domain
-# Purpose: Cloudflare WARP API, account registration/rollback, tunnel trace, and menu
-# ------------------------------------------------------------------------------
-
 WARP_HTTP_CODE=000
 WARP_API_INTERFACE=""
 WARP_API_FAMILY=""
@@ -5585,6 +5513,19 @@ warp_trace(){
   [ -n "$ip" ] || return 1; printf '%s\t%s\t%s\t%s\n' "$ip" "$loc" "$colo" "$warp"
 }
 
+_warp_trace_dual(){
+  (
+    local t4="" t6="" p4="" p6=""
+    trap 'kill_tree "$p4"; kill_tree "$p6"; rm -f "$t4" "$t6"' EXIT
+    t4=$(mktemp) || exit 1; t6=$(mktemp) || exit 1
+    trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+    warp_trace 4 >"$t4" 2>/dev/null & p4=$!
+    warp_trace 6 >"$t6" 2>/dev/null & p6=$!
+    wait "$p4" "$p6" 2>/dev/null || true
+    printf '%s\n%s\n' "$(cat "$t4" 2>/dev/null)" "$(cat "$t6" 2>/dev/null)"
+  )
+}
+
 warp_exit_ok(){
   local mode=${1:-$(warp_mode_get)} info4 info6 w4 w6 dual_out attempt=0
   WARP_LAST_TRACE=""
@@ -5603,17 +5544,8 @@ warp_exit_ok(){
         if [ -n "$info6" ]; then WARP_LAST_TRACE="IPv6 未走 WARP (warp=${w6:-off})"; else WARP_LAST_TRACE="IPv6 探测超时, 请检查宿主机 UDP 2408 或 journalctl -u sing-box"; fi
         ;;
       dual)
-        dual_out=$(
-          t4=""; t6=""; p4=""; p6=""
-          trap 'kill_tree "$p4"; kill_tree "$p6"; rm -f "$t4" "$t6"' EXIT
-          t4=$(mktemp) || exit 1; t6=$(mktemp) || exit 1
-          trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
-          warp_trace 4 >"$t4" 2>/dev/null & p4=$!
-          warp_trace 6 >"$t6" 2>/dev/null & p6=$!
-          wait "$p4" "$p6" 2>/dev/null || true
-          printf '%s\n%s\n' "$(cut -f4 "$t4" 2>/dev/null)" "$(cut -f4 "$t6" 2>/dev/null)"
-        )
-        w4=$(sed -n '1p' <<<"$dual_out"); w6=$(sed -n '2p' <<<"$dual_out")
+        dual_out=$(_warp_trace_dual)
+        w4=$(sed -n '1p' <<<"$dual_out" | cut -f4); w6=$(sed -n '2p' <<<"$dual_out" | cut -f4)
         if { [ "$w4" = on ] || [ "$w4" = plus ]; } && { [ "$w6" = on ] || [ "$w6" = plus ]; }; then return 0; fi
         WARP_LAST_TRACE="IPv4=${w4:-超时}, IPv6=${w6:-超时}"
         ;;
@@ -5628,16 +5560,7 @@ warp_exit_ok(){
 warp_show_exit(){
   local mode trace_both info4 info6 ip4 ip6 loc4 loc6 colo4 colo6 warp4 warp6
   mode=$(warp_mode_get)
-  trace_both=$(
-    t4=""; t6=""; p4=""; p6=""
-    trap 'kill_tree "$p4"; kill_tree "$p6"; rm -f "$t4" "$t6"' EXIT
-    t4=$(mktemp) || exit 1; t6=$(mktemp) || exit 1
-    trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
-    warp_trace 4 >"$t4" 2>/dev/null & p4=$!
-    warp_trace 6 >"$t6" 2>/dev/null & p6=$!
-    wait "$p4" "$p6" 2>/dev/null || true
-    printf '%s\n%s\n' "$(cat "$t4" 2>/dev/null)" "$(cat "$t6" 2>/dev/null)"
-  )
+  trace_both=$(_warp_trace_dual)
   info4=$(sed -n '1p' <<<"$trace_both")
   info6=$(sed -n '2p' <<<"$trace_both")
   ip4=$(cut -f1 <<<"$info4"); loc4=$(cut -f2 <<<"$info4"); colo4=$(cut -f3 <<<"$info4"); warp4=$(cut -f4 <<<"$info4")
@@ -5873,16 +5796,7 @@ warp_status_view(){
   tell "${DIM}正在检测 WARP 状态...${PLAIN}"
   local mode trace_both info4 info6 ip4 ip6 loc4 loc6 colo4 colo6 warp4 warp6 started now created up_secs up_h up_m confirmed=0
   mode=$(warp_mode_get)
-  trace_both=$(
-    t4=""; t6=""; p4=""; p6=""
-    trap 'kill_tree "$p4"; kill_tree "$p6"; rm -f "$t4" "$t6"' EXIT
-    t4=$(mktemp) || exit 1; t6=$(mktemp) || exit 1
-    trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
-    warp_trace 4 >"$t4" 2>/dev/null & p4=$!
-    warp_trace 6 >"$t6" 2>/dev/null & p6=$!
-    wait "$p4" "$p6" 2>/dev/null || true
-    printf '%s\n%s\n' "$(cat "$t4" 2>/dev/null)" "$(cat "$t6" 2>/dev/null)"
-  )
+  trace_both=$(_warp_trace_dual)
   info4=$(sed -n '1p' <<<"$trace_both")
   info6=$(sed -n '2p' <<<"$trace_both")
   ip4=$(cut -f1 <<<"$info4"); loc4=$(cut -f2 <<<"$info4"); colo4=$(cut -f3 <<<"$info4"); warp4=$(cut -f4 <<<"$info4")
@@ -5958,13 +5872,6 @@ menu_warp(){
     esac
   done
 }
-
-
-# ------------------------------------------------------------------------------
-# Module : 90_diag_unlock.sh
-# Layer  : Diagnostics
-# Purpose: Streaming, AI, and CDN unlock probe engine and interactive menu
-# ------------------------------------------------------------------------------
 
 UNLOCK_UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 UNLOCK_GOOGLE_COOKIE='CONSENT=YES+cb.20210328-17-p0.en+FX+999; SOCS=CAESHAgBEhJnd3NfMjAyNDA5MDUtMF9SQzIaAmVuIAEaBgiA_N62Bg'
@@ -6162,7 +6069,7 @@ unlock_probe_gemini(){
 
 unlock_probe_grok(){
   local mode=$1 pfx=$2
-  local hdr="${pfx}.hdr" body="${pfx}.body" loc="" 
+  local hdr="${pfx}.hdr" body="${pfx}.body" loc=""
   loc=$(unlock_cf_trace_loc "$mode" "https://grok.com/cdn-cgi/trace" "$hdr" "$body")
   if ! unlock_curl_do "$mode" "$hdr" "$body" "https://grok.com/" -L --max-redirs 3; then
     unlock_curl_err_result "$mode" "$UNLOCK_CURL_RC"; return
@@ -6199,7 +6106,7 @@ unlock_probe_grok(){
       printf 'blocked|风控拦截%s' "${loc:+ ($loc)}"; return
     fi
   fi
-  printf 'ok|解锁%s' "${loc:+ ($loc)}" 
+  printf 'ok|解锁%s' "${loc:+ ($loc)}"
 }
 
 unlock_netflix_extract_region(){
@@ -6647,12 +6554,6 @@ menu_unlock(){
   done
 }
 
-# ------------------------------------------------------------------------------
-# Module : 91_diag_purity.sh
-# Layer  : Diagnostics
-# Purpose: IP purity and risk inspection engine and interactive menu
-# ------------------------------------------------------------------------------
-
 purity_score_color(){
   local s=$1
   if ! [[ "$s" =~ ^[0-9]+$ ]]; then printf '%s' "$SKY"
@@ -6897,12 +6798,6 @@ menu_purity(){
   done
 }
 
-# ------------------------------------------------------------------------------
-# Module : 99_main.sh
-# Layer  : Entrypoint
-# Purpose: Self-update, uninstall, status dashboard, bootstrap, and CLI flag dispatch
-# ------------------------------------------------------------------------------
-
 script_git_blob_sha(){
   local file=$1 size=""
   [ -r "$file" ] || return 1
@@ -6923,7 +6818,7 @@ gh_curl_fetch(){
 }
 
 run_update(){
-  local current latest script_url script_tmp meta_tmp script_sha script_ref blob_sha self_sha
+  local current latest script_url script_tmp meta_tmp script_sha rel_tag asset_url blob_sha self_sha
   RELEASE_JSON_CACHE=""
   reload_net_cache
   release_json_load || true
@@ -6947,34 +6842,44 @@ run_update(){
   printf "\n"
   tell "正在检测 s 脚本更新..."
   tell "当前脚本版本: ${GREEN}v${SCRIPT_VERSION}${PLAIN}"
-  [ -f "$SELF" ] && [ -w "$(dirname "$SELF")" ] || { tell_warn "当前脚本路径不可写, 无法自更新"; wait_key; return; }
-  local ref_api="https://api.github.com/repos/88860/S-Singbox-Manager/git/ref/heads/main"
+  [ -f "$SELF" ] && [ -w "$(dirname "$SELF")" ] || { tell_warn "当前脚本路径不可写, 无法更新"; wait_key; return; }
+  local rel_api="https://api.github.com/repos/88860/S-Singbox-Manager/releases/latest"
   local file_api
   meta_tmp=$(mktemp "$(dirname "$SELF")/.sbm-meta.XXXXXX") || { tell_warn "无法创建临时文件"; wait_key; return; }
   register_cleanup "$meta_tmp"
-  if ! gh_curl_fetch "$ref_api" "$meta_tmp" 30 3 ||
-     ! script_ref=$(jq -er '.object.sha // empty' "$meta_tmp" 2>/dev/null) ||
-     ! [[ "$script_ref" =~ ^[0-9a-fA-F]{40}$ ]]; then
-    tell_warn "无法获取脚本版本校验信息, 请检查 GitHub 访问"; cleanup_release "$meta_tmp"; wait_key; return
+  if ! gh_curl_fetch "$rel_api" "$meta_tmp" 30 3 ||
+     ! rel_tag=$(jq -er '.tag_name // empty' "$meta_tmp" 2>/dev/null) ||
+     ! [[ "$rel_tag" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    tell_warn "无法获取最新正式版信息, 请检查 GitHub 访问"; cleanup_release "$meta_tmp"; wait_key; return
   fi
-  file_api="https://api.github.com/repos/88860/S-Singbox-Manager/contents/s.sh?ref=$script_ref"
+  asset_url=$(jq -r '(.assets // []) | map(select(.name == "s.sh")) | .[0].browser_download_url // ""' "$meta_tmp" 2>/dev/null || true)
+  tell "最新正式版: ${GREEN}${rel_tag}${PLAIN}"
+  file_api="https://api.github.com/repos/88860/S-Singbox-Manager/contents/s.sh?ref=$rel_tag"
   if ! gh_curl_fetch "$file_api" "$meta_tmp" 30 3 ||
      ! script_sha=$(jq -er '.sha // empty' "$meta_tmp" 2>/dev/null) ||
      ! [[ "$script_sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
-    tell_warn "无法获取脚本文件校验信息, 放弃更新"; cleanup_release "$meta_tmp"; wait_key; return
+    tell_warn "无法获取正式版脚本校验信息, 放弃更新"; cleanup_release "$meta_tmp"; wait_key; return
   fi
   self_sha=$(script_git_blob_sha "$SELF")
   if [ "$self_sha" = "$script_sha" ]; then
-    tell_ok "脚本已是最新版本 (v${SCRIPT_VERSION})"
+    tell_ok "脚本已是最新正式版 (${rel_tag})"
     cleanup_release "$meta_tmp"
     wait_key
     return
   fi
-  script_url="https://raw.githubusercontent.com/88860/S-Singbox-Manager/$script_ref/s.sh"
-  script_tmp=$(mktemp "$(dirname "$SELF")/.sbm-self.XXXXXX") || { tell_warn "无法创建临时文件"; cleanup_release "$meta_tmp"; wait_key; return; }
+  if ! prompt_yes "发现正式版 ${GREEN}${rel_tag}${PLAIN}${BOLD}${YELLOW}, 是否立即更新脚本"; then
+    cleanup_release "$meta_tmp"
+    wait_key
+    return
+  fi
+  script_url="https://raw.githubusercontent.com/88860/S-Singbox-Manager/$rel_tag/s.sh"
+  script_tmp=$(mktemp "$(dirname "$SELF")/.sbm-script.XXXXXX") || { tell_warn "无法创建临时文件"; cleanup_release "$meta_tmp"; wait_key; return; }
   register_cleanup "$script_tmp"
   blob_sha=""
-  if gh_curl_fetch "$script_url" "$script_tmp" 30 3 && [ -s "$script_tmp" ]; then
+  if [ -n "$asset_url" ] && gh_curl_fetch "$asset_url" "$script_tmp" 30 3 && [ -s "$script_tmp" ]; then
+    blob_sha=$(script_git_blob_sha "$script_tmp")
+  fi
+  if [ "$blob_sha" != "$script_sha" ] && gh_curl_fetch "$script_url" "$script_tmp" 30 3 && [ -s "$script_tmp" ]; then
     blob_sha=$(script_git_blob_sha "$script_tmp")
   fi
   if [ "$blob_sha" != "$script_sha" ] && command -v base64 >/dev/null 2>&1; then
@@ -6998,16 +6903,18 @@ run_update(){
     cleanup_release "$script_tmp"; wait_key; return
   fi
   if bash -n "$script_tmp" 2>/dev/null; then
-    if cmp -s "$script_tmp" "$SELF"; then tell_ok "脚本已是最新版本 (v${SCRIPT_VERSION})"
+    if cmp -s "$script_tmp" "$SELF"; then tell_ok "脚本已是最新正式版 (${rel_tag})"
     else
-      local new_ver
+      local new_ver display_ver
       new_ver=$(sed -n 's/^SCRIPT_VERSION="\([^"]*\)"/\1/p' "$script_tmp" | head -1)
+      display_ver="$rel_tag"
+      [ -n "$new_ver" ] && display_ver="v${new_ver}"
       if chmod 700 "$script_tmp" && mv -f "$script_tmp" "$SELF"; then
         unregister_cleanup "$script_tmp"
         if [ -n "$new_ver" ] && [ "$new_ver" = "$SCRIPT_VERSION" ]; then
-          tell_ok "脚本已同步最新提交 (v${new_ver} / ${script_ref:0:7}), 请重新运行本脚本生效"; exit 0
+          tell_ok "脚本已同步最新正式版 (${rel_tag}), 请重新运行本脚本生效"; exit 0
         else
-          tell_ok "脚本已更新${new_ver:+至 v$new_ver}, 请重新运行本脚本生效"; exit 0
+          tell_ok "脚本已更新至正式版 ${display_ver}, 请重新运行本脚本生效"; exit 0
         fi
       else tell_warn "脚本写入失败, 原脚本未修改"; fi
     fi

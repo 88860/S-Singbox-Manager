@@ -7,7 +7,7 @@
 **Pure Bash Single-File · Full-Featured Interactive sing-box Manager**
 
 
-[![Version](https://img.shields.io/badge/Version-v26.12.1-00b894?style=flat-square)](https://github.com/88860/S-Singbox-Manager)
+[![Version](https://img.shields.io/badge/Version-v26.12.16-00b894?style=flat-square)](https://github.com/88860/S-Singbox-Manager)
 [![Shell](https://img.shields.io/badge/Shell-Bash-4eaa25?style=flat-square&logo=gnu-bash&logoColor=white)](https://www.gnu.org/software/bash/)
 [![Core](https://img.shields.io/badge/Core-sing--box-0984e3?style=flat-square)](https://github.com/SagerNet/sing-box)
 [![OS](https://img.shields.io/badge/OS-Debian%20%7C%20Ubuntu-e84393?style=flat-square&logo=debian&logoColor=white)](#quick-start)
@@ -60,7 +60,7 @@ On first launch, the script installs missing dependencies, fetches the latest ar
 | Command | Description |
 | :--- | :--- |
 | `s` | Launch the interactive main menu |
-| `s -v` / `s --version` | Display the current script version (e.g., `s v26.12.1`) |
+| `s -v` / `s --version` | Display the current script version (e.g., `s v26.12.16`) |
 
 
 ---
@@ -154,7 +154,7 @@ flowchart LR
 * **Zero-Downtime Domain Migration**: Switching domains spawns an isolated temporary `sing-box` instance to pre-issue and verify the new certificate (checking public/private key match and expiry) before atomically cutting over; failures roll back losslessly.
 * **SSH Anti-Lockout Guard**: Enabling global TUN takeover automatically bypasses the active SSH client IP, local SSH listening ports, `sshd`/`dropbear` processes, and local interface addresses.
 * **Atomic Transactions & Rollbacks**: Protected by `flock` config locking, `sing-box check` pre-validation, and atomic `0600` temp-file replacement. Service startup failures automatically restore the previous config and port-hopping rules.
-* **Supply-Chain Integrity**: `sing-box` core downloads enforce GitHub Release **SHA-256** verification; script self-updates verify **Git Commit Ref + Git Blob SHA-1 + `bash -n`** before replacing the executable.
+* **Supply-Chain Integrity**: `sing-box` core downloads enforce GitHub Release **SHA-256** verification; manual in-menu script updates track the latest official GitHub Release with **Release Tag + Git Blob SHA-1 + `bash -n`** checks and explicit user confirmation.
 * **Least Privilege & Zero Log Bloat**: `systemd` grants only required Capabilities with `NoNewPrivileges=true`. No persistent disk logs are written by the script; runtime logs are delegated to `systemd-journald` for automatic rotation.
 
 
@@ -169,7 +169,7 @@ flowchart LR
 
 
 ```text
-s Manager v26.12.1
+s Manager v26.12.16
 ├── 1. Server Management
 │   ├── 1. Create Protocol (VLESS / Trojan / Hysteria2 / TUIC / Shadowsocks / VMess / AnyTLS / SOCKS5 / Snell)
 │   ├── 2. Delete Protocol (optionally cleans domain & certs when no ACME nodes remain)
@@ -260,7 +260,7 @@ systemctl restart systemd-journald
 
 ## Architecture & Development
 
-This project uses a **modular source, single-file distribution** layout: source logic is split across 18 layered modules under `src/[0-9][0-9]_*.sh` and deterministically assembled into the root `s.sh` via `./scripts/build.sh`, preserving 100% compatibility with one-line installation and the built-in self-updater. See [ARCHITECTURE.md](ARCHITECTURE.md) for the module map and [BOUNDARIES.md](BOUNDARIES.md) for non-negotiable network and syntax invariants.
+This project uses a **modular source, single-file distribution** layout: source logic is split across 18 layered modules under `src/[0-9][0-9]_*.sh` and deterministically assembled into the root `s.sh` via `./scripts/build.sh`, preserving 100% compatibility with one-line installation and single-file deployment. See [ARCHITECTURE.md](ARCHITECTURE.md) for the module map and [BOUNDARIES.md](BOUNDARIES.md) for non-negotiable network and syntax invariants.
 
 ```bash
 make build   # Assemble src/*.sh into s.sh

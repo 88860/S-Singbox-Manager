@@ -75,8 +75,13 @@ menu_delete_protocol(){
   while :; do
     local file was_acme status deleted=0
     select_node file "删除协议" || return
-    local del_name; del_name=$(server_node_name "$file"); [ -n "$del_name" ] || del_name=$(basename "$file"); prompt_yes "确认删除 $del_name" || continue
-    was_acme=$(server_node_tls_mode "$file") || was_acme=""
+    local del_name="" _del_kind="" _del_meta=""
+    if _del_meta=$(server_node_meta "$file"); then
+      IFS=$'\x1f' read -r del_name _del_kind was_acme <<<"$_del_meta"
+    else
+      was_acme=""
+    fi
+    [ -n "$del_name" ] || del_name=$(basename "$file"); prompt_yes "确认删除 $del_name" || continue
     if server_delete_node "$file"; then
       deleted=1
       tell_ok "已删除"
@@ -116,7 +121,7 @@ menu_delete_protocol(){
 }
 
 menu_server_info(){
-  local file port proto status count=0 tcp_list udp_list exit_txt
+  local file port proto status count=0 tcp_list udp_list exit_txt n_name n_kind _n_meta
   reload_net_cache
   tcp_list=$(singbox_listening_ports t); udp_list=$(singbox_listening_ports u)
   exit_txt=$(exit_label)
@@ -128,15 +133,18 @@ menu_server_info(){
   fi
   for file in "$NODE_DIR"/*.json; do
     [ -e "$file" ] || continue
-    count=$((count+1)); port=$(jq -r '.port // ""' "$file" 2>/dev/null) || { tell_warn "节点配置读取失败: $file"; continue; }; proto=$(jq -r '.proto // ""' "$file" 2>/dev/null) || { tell_warn "节点配置读取失败: $file"; continue; }
-    if [ "$(server_node_kind "$file")" = shadowsocks ]; then
+    n_name=""; n_kind=""; _n_meta=""
+    count=$((count+1))
+    _n_meta=$(jq -r '[(.name // .tag // ""), (.kind // ""), (.port // "" | tostring), (.proto // "")] | join("\u001f")' "$file" 2>/dev/null) || { tell_warn "节点配置读取失败: $file"; continue; }
+    IFS=$'\x1f' read -r n_name n_kind port proto <<<"$_n_meta"
+    if [ "$n_kind" = shadowsocks ]; then
       { grep -qx "$port" <<<"$tcp_list" || grep -qx "$port" <<<"$udp_list"; } && status="${GREEN}正常监听${PLAIN}" || status="${RED}未在监听${PLAIN}"
     elif [ "$proto" = u ]; then
       grep -qx "$port" <<<"$udp_list" && status="${GREEN}正常监听${PLAIN}" || status="${RED}未在监听${PLAIN}"
     else
       grep -qx "$port" <<<"$tcp_list" && status="${GREEN}正常监听${PLAIN}" || status="${RED}未在监听${PLAIN}"
     fi
-    tell ""; tell "${PURPLE}$(server_node_name "$file")${PLAIN} ${CYAN}[$(server_node_kind "$file")]${PLAIN} ${SKY}| 端口${PLAIN} ${YELLOW}${port}${PLAIN} ${status}"
+    tell ""; tell "${PURPLE}${n_name}${PLAIN} ${CYAN}[${n_kind}]${PLAIN} ${SKY}| 端口${PLAIN} ${YELLOW}${port}${PLAIN} ${status}"
     render_share_uri "$file"
   done
   [ "$count" = 0 ] && tell "\n暂无节点"
@@ -144,13 +152,16 @@ menu_server_info(){
 }
 
 menu_change_domain(){
-  local new_domain old_domain old_state file count=0 email mode had_new_assets=0 status v1 v2 v3 v4 reset_challenge=0
+  local new_domain old_domain old_state file count=0 email mode had_new_assets=0 status reset_challenge=0 d_name d_kind d_tls _d_meta
   ui_title "更换域名"
   old_domain=$(state_get domain || true)
   tell "当前域名: ${old_domain:-无}"; tell "绑定节点:"
   for file in "$NODE_DIR"/*.json; do
     [ -e "$file" ] || continue
-    if [ "$(server_node_tls_mode "$file")" = acme ]; then tell "- $(server_node_name "$file") [$(server_node_kind "$file")]"; count=$((count+1)); fi
+    d_name=""; d_kind=""; d_tls=""; _d_meta=""
+    _d_meta=$(server_node_meta "$file") || continue
+    IFS=$'\x1f' read -r d_name d_kind d_tls <<<"$_d_meta"
+    if [ "$d_tls" = acme ]; then tell "- ${d_name} [${d_kind}]"; count=$((count+1)); fi
   done
   [ "$count" = 0 ] && { tell "当前没有绑定域名的协议节点, 请先创建需要证书的协议"; wait_key; return; }
   echo ""

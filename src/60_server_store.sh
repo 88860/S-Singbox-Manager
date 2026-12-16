@@ -4,11 +4,9 @@
 # Purpose: Server node metadata, storage, CRUD/domain transactions, rollback, and validators
 # ------------------------------------------------------------------------------
 
-server_node_meta(){ jq -r '[(.name // .tag // ""), (.kind // ""), (.tls_mode // "")] | @tsv' "$1" 2>/dev/null; }
+server_node_meta(){ jq -r '[(.name // .tag // ""), (.kind // ""), (.tls_mode // "")] | join("\u001f")' "$1" 2>/dev/null; }
 
 server_node_name(){ jq -r '.name // .tag // ""' "$1" 2>/dev/null; }
-
-server_node_kind(){ jq -r '.kind // ""' "$1" 2>/dev/null; }
 
 server_node_tls_mode(){ jq -r '.tls_mode // ""' "$1" 2>/dev/null; }
 

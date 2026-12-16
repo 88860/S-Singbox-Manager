@@ -334,12 +334,12 @@ render_client_ip_status(){
   info4=$(sed -n '1p' <<<"$pair")
   info6=$(sed -n '2p' <<<"$pair")
   if [ -n "$info4" ]; then
-    IFS=$'\t' read -r ip country asn name <<<"$info4"
+    ip=$(cut -f1 <<<"$info4"); country=$(cut -f2 <<<"$info4"); asn=$(cut -f3 <<<"$info4"); name=$(cut -f4 <<<"$info4")
     tell "IPv4: ${GREEN}${ip}${PLAIN} | 地区: ${YELLOW}${country}${PLAIN}"
     tell "所属: ${CYAN}${name}${PLAIN} | ASN: ${PURPLE}${asn}${PLAIN}"
   else tell "IPv4: ${RED}无或不可用${PLAIN}"; fi
   if [ -n "$info6" ]; then
-    IFS=$'\t' read -r ip country asn name <<<"$info6"
+    ip=$(cut -f1 <<<"$info6"); country=$(cut -f2 <<<"$info6"); asn=$(cut -f3 <<<"$info6"); name=$(cut -f4 <<<"$info6")
     tell "IPv6: ${GREEN}${ip}${PLAIN} | 地区: ${YELLOW}${country}${PLAIN}"
     tell "所属: ${CYAN}${name}${PLAIN} | ASN: ${PURPLE}${asn}${PLAIN}"
   else tell "IPv6: ${RED}无或不可用${PLAIN}"; fi
