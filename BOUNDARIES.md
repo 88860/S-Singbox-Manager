@@ -30,22 +30,36 @@ A client connected to the server (via any sing-box inbound protocol or `wg-serve
 - **Zero Traffic & DNS Leaks**:
   - `forward_guard` drops any `wg-server` packet attempting to bypass the active exit interface on its managed address family.
   - `prerouting_dns` (for `wg-server`) and `output_dns` (for host, bypassing `0x200` / `0xca6c` / `0x400`) redirect port 53 TCP/UDP into sing-box `:1053` (`WG_DNS_PORT`); `input_guard` blocks external access to `:1053`.
-  - In TUN mode (`use_tun=1`), `tun-in` hijacks DNS (`action: "hijack-dns"`) while `route_exclude_address` and `bypass` rules protect SSH, local IPs, `wg-server` CIDRs, ICMP, and `peer_host`.
+  - In TUN mode (`use_tun=1`), `tun-in` hijacks DNS (`action: "hijack-dns"`) while `route_exclude_address` and `bypass` rules protect host reachability and `peer_host`.
 
-## 3. Kernel Data-Plane, Anti-Loop & Source-Return Isolation
+## 3. Host Reachability: Ping (ICMP/ICMPv6) & Port-Agnostic SSH Always Direct
+
+- **Ping (ICMP / ICMPv6) Always Direct**:
+  - **Kernel WG / WARP mode (`src/80_wg_kernel.sh` → `output_mangle`)**: All host outbound `icmp` and `icmpv6` packets are marked with `WG_FWMARK_BYPASS` (`0x200` → `pref 110 lookup main`) so host ping always exits directly via the physical NIC, with the sole surgical exception of `ip daddr != ${wg_peer4}` / `ip6 daddr != ${wg_peer6}` for internal WireGuard tunnel health-check probes (`_wg_cli_probe_tunnel`).
+  - **TUN mode (`src/40_singbox_compiler.sh` → `config_build_rules`)**: `{inbound: ["tun-in"], network: "icmp", action: "bypass", outbound: "direct"}` bypasses TUN directly.
+  - **Inbound Ping**: Handled via `prerouting_mangle` (`ct mark 0x200`) → `output_mangle` (`meta mark set ct mark`) → `pref 110 lookup main`.
+- **SSH Always Direct — Never Assume or Hardcode Port 22**:
+  - **6-Source Dynamic Port Discovery (`src/20_network.sh` → `ssh_ports`)**: Dynamically aggregates SSH ports from `$SSH_CONNECTION`, live `ss -Hlntp` sockets (`sshd`/`sshd-session`/`dropbear`), systemd `ssh.socket`/`sshd.socket`, `/etc/ssh/sshd_config`, `/etc/ssh/sshd_config.d/*.conf`, and `sshd -T`. Never hardcodes port `22`; also feeds `protected_ports()` to prevent protocol or port-hopping collisions.
+  - **Multi-Layer Direct Bypass**:
+    1. Kernel WG / WARP mode: `ct mark 0x200` source-return (`prerouting_mangle` + `output_mangle` + `pref 110`) protects inbound SSH on any port.
+    2. TUN route exclusion (`config_build_tun_inbounds`): Excludes `$SSH_CONNECTION` client IP and all physical local IPs.
+    3. TUN dynamic source-port bypass: `source_port: $ssh_ports` (`action: "bypass", outbound: "direct"`).
+    4. TUN process-name bypass: `process_name: ["ssh", "sshd", "sshd-session", "sshd-auth", "dropbear"]` (protects both inbound SSH servers and outbound `ssh` sessions).
+    5. TUN client-IP bypass + protocol-sniff fallback: bypasses `$SSH_CONNECTION` client IP CIDR and routes `{protocol: "ssh", action: "route", outbound: "direct"}` after `{action: "sniff"}`.
+
+## 4. Kernel Data-Plane, Anti-Loop & Source-Return Isolation
 
 - **Pure Kernel WireGuard / WARP (`use_tun=0`)**: Never force `wireguard` or `warp` exits through userspace TUN.
 - **Three `fwmark` Classes & `ip rule` Priority Chain**:
-  - `0x200` (`512`, `WG_FWMARK_BYPASS`): Inbound return traffic (via `prerouting_mangle` `ct mark` → `output_mangle` `meta mark`), sing-box `direct`, `dns-direct`, and ICMP → `pref 110 lookup main`.
+  - `0x200` (`512`, `WG_FWMARK_BYPASS`): Inbound return traffic (via `ct mark`), sing-box `direct`, `dns-direct`, and host ICMP/ICMPv6 → `pref 110 lookup main`.
   - `0xca6c` (`WG_FWMARK_OUTER`): WireGuard/WARP outer UDP encapsulation → `pref 120 lookup main` (prevents routing loops).
   - `0x400` (`1024`, `WG_FWMARK_TUN_DNS`): sing-box `bind_interface` tunnel outbound & remote DNS → `pref 130 oif "$iface" lookup <table>` and bypassed by `output_dns`.
   - Strict `ip rule` order: `100` (`suppress_prefixlength 0`) → `105` (physical src IP) → `108` (endpoint IP) → `110` (`0x200`) → `120` (`0xca6c`) → `130` (`oif`) → `200` (default tunnel table `51820` / `51821`).
-  - Source-return preservation guarantees server inbound nodes and SSH never drop when global WARP/WG routing is active.
 - **Kernel WARP 3-Byte `reserved` Injection**:
   - IPv4 endpoints: `nftables` `warp_egress` / `warp_ingress` (`@th,72,24` + `udp checksum set 0`).
   - IPv6 endpoints: physical NIC `tc clsact` + `flower` + `pedit` (offsets `49`/`50`) + `action csum udp`.
 
-## 4. Native Dual-Stack DNS & Strict Modern sing-box (1.12+) Syntax
+## 5. Native Dual-Stack DNS & Strict Modern sing-box (1.12+) Syntax
 
 - **Full-Chain Dual-Stack DNS**: Provision `dns-in-v4`, `dns-in-v6`, `dns-in-wg4`, `dns-in-wg6` as applicable; maintain `dns-bootstrap` (hosts) scoped to physically reachable IPs to prevent DoH bootstrap deadlock; run dual-stack Cloudflare + Google race DNS across direct, WG, WARP, and proxy exits.
 - **Zero Legacy sing-box Syntax**:
@@ -54,7 +68,7 @@ A client connected to the server (via any sing-box inbound protocol or `wg-serve
   - Route rule actions only (`action: "route" | "hijack-dns" | "resolve" | "sniff" | "bypass"`) — never legacy `dns-out` / `block` outbounds or inbound `sniff: true`.
   - `route.default_domain_resolver`, outbound `domain_resolver`, and top-level `certificate_providers` — never legacy `domain_strategy` or inline ACME blocks.
 
-## 5. Distribution, Build & Self-Update Contract
+## 6. Distribution, Build & Self-Update Contract
 
 - Root `s.sh` is deterministically generated from `src/[0-9][0-9]_*.sh` via `./scripts/build.sh` (`make all`), keeping `^SCRIPT_VERSION="..."` at column 0 for `run_update()` Git blob SHA-1 and version verification.
 - All configuration changes must flow through `build_config()` → `apply_config()` (`flock` + `sing-box check` + `_apply_rollback`) and systemd drop-in hooks (`--wg-pre`, `--sync`, `--clear-hopping`).
