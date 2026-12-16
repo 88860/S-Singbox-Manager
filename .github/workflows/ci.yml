@@ -1,0 +1,65 @@
+name: CI
+run-name: CI (${{ github.ref_name }})
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Toolchain
+        run: |
+          bash --version | head -n 1
+          jq --version
+          shellcheck --version | head -n 2
+
+      - name: Build Sync
+        run: ./scripts/build.sh --check
+
+      - name: Syntax Check
+        run: |
+          for f in src/[0-9][0-9]_*.sh scripts/*.sh s.sh; do
+            bash -n "$f"
+          done
+
+      - name: ShellCheck
+        run: |
+          shellcheck -S warning scripts/build.sh scripts/test.sh
+          shellcheck -S error s.sh
+
+      - name: Unit Tests
+        run: ./scripts/test.sh
+
+      - name: Summary
+        run: |
+          mod_count=$(find src -maxdepth 1 -type f -name '[0-9][0-9]_*.sh' | wc -l)
+          line_count=$(wc -l < s.sh)
+          version=$(sed -n 's/^SCRIPT_VERSION="\([^"]*\)"/\1/p' s.sh | head -n 1)
+          {
+            echo "### S-Singbox-Manager CI Summary"
+            echo ""
+            echo "| Metric | Value |"
+            echo "| :--- | :--- |"
+            echo "| Script Version | \`v${version}\` |"
+            echo "| Source Modules | \`${mod_count}\` |"
+            echo "| Bundle Lines (\`s.sh\`) | \`${line_count}\` |"
+            echo "| Build Sync | Passed |"
+            echo "| ShellCheck | Passed |"
+            echo "| Unit Tests | Passed |"
+          } >> "$GITHUB_STEP_SUMMARY"
