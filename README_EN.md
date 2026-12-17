@@ -7,7 +7,7 @@
 **Pure Bash Single-File · Full-Featured Interactive sing-box Manager**
 
 
-[![Version](https://img.shields.io/badge/Version-v26.12.16-00b894?style=flat-square)](https://github.com/88860/S-Singbox-Manager)
+[![Version](https://img.shields.io/badge/Version-v26.12.18-00b894?style=flat-square)](https://github.com/88860/S-Singbox-Manager)
 [![Shell](https://img.shields.io/badge/Shell-Bash-4eaa25?style=flat-square&logo=gnu-bash&logoColor=white)](https://www.gnu.org/software/bash/)
 [![Core](https://img.shields.io/badge/Core-sing--box-0984e3?style=flat-square)](https://github.com/SagerNet/sing-box)
 [![OS](https://img.shields.io/badge/OS-Debian%20%7C%20Ubuntu-e84393?style=flat-square&logo=debian&logoColor=white)](#quick-start)
@@ -60,7 +60,7 @@ On first launch, the script installs missing dependencies, fetches the latest ar
 | Command | Description |
 | :--- | :--- |
 | `s` | Launch the interactive main menu |
-| `s -v` / `s --version` | Display the current script version (e.g., `s v26.12.16`) |
+| `s -v` / `s --version` | Display the current script version (e.g., `s v26.12.18`) |
 
 
 ---
@@ -169,7 +169,7 @@ flowchart LR
 
 
 ```text
-s Manager v26.12.16
+s Manager v26.12.18
 ├── 1. Server Management
 │   ├── 1. Create Protocol (VLESS / Trojan / Hysteria2 / TUIC / Shadowsocks / VMess / AnyTLS / SOCKS5 / Snell)
 │   ├── 2. Delete Protocol (optionally cleans domain & certs when no ACME nodes remain)

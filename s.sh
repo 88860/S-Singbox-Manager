@@ -51,7 +51,7 @@ WG_ROUTE_LOCK=$SBM_DIR/wg_route.lock
 APPLY_LAST_ERR=""
 
 SELF=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")
-SCRIPT_VERSION="26.12.16"
+SCRIPT_VERSION="26.12.18"
 SHORTCUT=/usr/local/bin/s
 CORE=/usr/local/bin/sing-box
 SERVICE_UNIT=/etc/systemd/system/sing-box.service
@@ -1342,7 +1342,7 @@ config_build_dns(){
     (if $phys=="v4" then $cf_v4 elif $phys=="v6" then $cf_v6 else ($cf_v4 + $cf_v6) end) as $cf_ips |
     (if $phys=="v4" then $gg_v4 elif $phys=="v6" then $gg_v6 else ($gg_v4 + $gg_v6) end) as $gg_ips |
     (if $phys=="v4" then "ipv4_only" elif $phys=="v6" then "ipv6_only" else "prefer_ipv4" end) as $pstrat |
-    {type:"hosts",tag:"dns-bootstrap",path:[],predefined:{($cf_host):$cf_ips,($gg_host):$gg_ips}} as $bootstrap |
+    {type:"hosts",tag:"dns-bootstrap",predefined:{($cf_host):$cf_ips,($gg_host):$gg_ips}} as $bootstrap |
     (if $tun == 1 then {} else {routing_mark:$mark} end) as $d_mark |
     ($d_mark + {domain_resolver:{server:"dns-bootstrap",strategy:$pstrat}}) as $d_extra |
     ([doh("dns-direct";$cf_host;$cf_host;$d_extra),

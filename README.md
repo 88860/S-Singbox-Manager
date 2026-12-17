@@ -7,7 +7,7 @@
 **纯 Bash 单文件 · 全功能 sing-box 交互式运维管理器**
 
 
-[![Version](https://img.shields.io/badge/Version-v26.12.16-00b894?style=flat-square)](https://github.com/88860/S-Singbox-Manager)
+[![Version](https://img.shields.io/badge/Version-v26.12.18-00b894?style=flat-square)](https://github.com/88860/S-Singbox-Manager)
 [![Shell](https://img.shields.io/badge/Shell-Bash-4eaa25?style=flat-square&logo=gnu-bash&logoColor=white)](https://www.gnu.org/software/bash/)
 [![Core](https://img.shields.io/badge/Core-sing--box-0984e3?style=flat-square)](https://github.com/SagerNet/sing-box)
 [![OS](https://img.shields.io/badge/OS-Debian%20%7C%20Ubuntu-e84393?style=flat-square&logo=debian&logoColor=white)](#快速开始)
@@ -62,7 +62,7 @@ curl -fsSL https://raw.githubusercontent.com/88860/S-Singbox-Manager/main/s.sh -
 | 命令 | 说明 |
 | :--- | :--- |
 | `s` | 唤起交互式主菜单 |
-| `s -v` / `s --version` | 查看当前脚本版本（如 `s v26.12.16`） |
+| `s -v` / `s --version` | 查看当前脚本版本（如 `s v26.12.18`） |
 
 
 ---
@@ -171,7 +171,7 @@ flowchart LR
 
 
 ```text
-s 管理器 v26.12.16
+s 管理器 v26.12.18
 ├── 1. 服务端管理
 │   ├── 1. 创建协议 (VLESS / Trojan / Hysteria2 / TUIC / Shadowsocks / VMess / AnyTLS / SOCKS5 / Snell)
 │   ├── 2. 删除协议 (无 ACME 节点时可联动清理域名与证书)

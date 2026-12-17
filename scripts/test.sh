@@ -67,11 +67,14 @@ bash -c '
   NODE_DIR="$SBM_DIR/nodes"
   PEER_DIR="$SBM_DIR/peers"
   WG_DIR="$SBM_DIR/wg"
+  WG_SRV_CONF="$WG_DIR/server.json"
   STATE="$SBM_DIR/state.json"
   ACME_DIR="$SBM_DIR/acme"
   CONFIG="$SB_DIR/config.json"
   PKG_LOG="$SBM_DIR/apt_installed"
   mkdir -p "$NODE_DIR" "$PEER_DIR" "$WG_DIR" "$ACME_DIR" "$SB_DIR"
+  listening_ports(){ :; }
+  ssh_ports(){ printf "22\n"; }
 
   # 1. State store round-trip & snapshot/restore
   state_init
@@ -129,6 +132,7 @@ bash -c '
     jq -e ".servers | length >= 3" <<<"$dns_json" >/dev/null
     jq -e ".servers[] | select(.tag == \"dns-direct\")" <<<"$dns_json" >/dev/null
     jq -e ".servers[] | select(.tag == \"dns-bootstrap\")" <<<"$dns_json" >/dev/null
+    ! jq -e ".servers[] | select(.tag == \"dns-bootstrap\") | has(\"path\")" <<<"$dns_json" >/dev/null
     # Ensure strict sing-box 1.12+ DNS schema (no legacy address / address_resolver)
     ! jq -e ".servers[] | select(has(\"address\") or has(\"address_resolver\"))" <<<"$dns_json" >/dev/null
     if [ "$final" = "warp" ] || [ "$final" = "wireguard" ]; then

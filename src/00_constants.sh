@@ -62,7 +62,7 @@ APPLY_LAST_ERR=""
 
 # Script identity & core service metadata (SCRIPT_VERSION must stay at column 0)
 SELF=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")
-SCRIPT_VERSION="26.12.16"
+SCRIPT_VERSION="26.12.18"
 SHORTCUT=/usr/local/bin/s
 CORE=/usr/local/bin/sing-box
 SERVICE_UNIT=/etc/systemd/system/sing-box.service
